@@ -64,7 +64,7 @@ class MicOverlay(context: Context) {
             shape = GradientDrawable.OVAL
             setColor(0xE6D32F2F.toInt())
         }
-        contentDescription = "Opisz screenshot"
+        contentDescription = "Describe screenshot"
         setOnClickListener {
             val target = path
             hide()

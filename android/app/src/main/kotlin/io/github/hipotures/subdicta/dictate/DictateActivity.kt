@@ -26,8 +26,8 @@ import java.io.File
 /**
  * The dictation dialog. An Activity (not an overlay) because Android only lets
  * a visible app use the microphone. Starts listening at once (pl-PL, partial
- * results shown live); the text can be corrected by hand. "Zapisz" / Enter
- * writes it into the screenshot and closes; "Anuluj" / a tap outside closes
+ * results shown live); the text can be corrected by hand. "Save" / Enter
+ * writes it into the screenshot and closes; "Cancel" / a tap outside closes
  * without touching the file.
  */
 class DictateActivity : Activity() {
@@ -54,7 +54,7 @@ class DictateActivity : Activity() {
         if (Perms.runtime(this, Manifest.permission.RECORD_AUDIO)) {
             startListening()
         } else {
-            status.text = "Brak uprawnienia do mikrofonu — wpisz opis ręcznie."
+            status.text = "No microphone permission — type the description."
         }
     }
 
@@ -68,7 +68,7 @@ class DictateActivity : Activity() {
         val pad = dp(16)
         status = TextView(this).apply { text = File(path).name }
         field = EditText(this).apply {
-            hint = "Po co ten screenshot?"
+            hint = "Why this screenshot?"
             // Single logical line (Enter = save) that still wraps visually.
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
             setHorizontallyScrolling(false)
@@ -88,20 +88,20 @@ class DictateActivity : Activity() {
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
                 override fun afterTextChanged(s: Editable?) {
                     // The user is typing: stop dictation so it does not overwrite the edit.
-                    if (!programmatic && listening) stopListening("Edycja ręczna.")
+                    if (!programmatic && listening) stopListening("Editing by hand.")
                 }
             })
         }
         micButton = Button(this).apply {
             text = "🎤"
-            setOnClickListener { if (listening) stopListening("Zatrzymano.") else startListening() }
+            setOnClickListener { if (listening) stopListening("Stopped.") else startListening() }
         }
         val cancel = Button(this).apply {
-            text = "Anuluj"
+            text = "Cancel"
             setOnClickListener { close() }
         }
         val save = Button(this).apply {
-            text = "Zapisz"
+            text = "Save"
             setOnClickListener { save() }
         }
         val buttons = LinearLayout(this).apply {
@@ -122,7 +122,7 @@ class DictateActivity : Activity() {
 
     private fun startListening() {
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            status.text = "Rozpoznawanie mowy niedostępne — wpisz opis ręcznie."
+            status.text = "Speech recognition unavailable — type the description."
             return
         }
         committed = field.text.toString()
@@ -138,7 +138,7 @@ class DictateActivity : Activity() {
             )
         }
         listening = true
-        status.text = "Uruchamiam mikrofon…"
+        status.text = "Starting the microphone…"
     }
 
     private fun stopListening(message: String) {
@@ -149,7 +149,7 @@ class DictateActivity : Activity() {
 
     private val listener = object : RecognitionListener {
         override fun onReadyForSpeech(params: Bundle?) {
-            status.text = "Słucham… ($LANGUAGE)"
+            status.text = "Listening… ($LANGUAGE)"
         }
 
         override fun onBeginningOfSpeech() = Unit
@@ -157,7 +157,7 @@ class DictateActivity : Activity() {
         override fun onBufferReceived(buffer: ByteArray?) = Unit
 
         override fun onEndOfSpeech() {
-            status.text = "Przetwarzam…"
+            status.text = "Processing…"
         }
 
         override fun onPartialResults(partialResults: Bundle?) {
@@ -169,17 +169,17 @@ class DictateActivity : Activity() {
             best(results)?.let { show(join(committed, it)) }
             committed = field.text.toString()
             listening = false
-            status.text = "Gotowe — Zapisz / Enter, albo 🎤 żeby dodać więcej."
+            status.text = "Done — Save / Enter, or 🎤 to add more."
         }
 
         override fun onError(error: Int) {
             if (!listening) return
             listening = false
             status.text = when (error) {
-                SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Nic nie usłyszałem — 🎤 aby spróbować ponownie."
-                SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Brak uprawnienia do mikrofonu."
-                SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> "Język $LANGUAGE niedostępny w rozpoznawaniu mowy."
-                else -> "Błąd rozpoznawania ($error)."
+                SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Heard nothing — 🎤 to try again."
+                SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "No microphone permission."
+                SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> "Language $LANGUAGE not available for speech recognition."
+                else -> "Recognition error ($error)."
             }
         }
 

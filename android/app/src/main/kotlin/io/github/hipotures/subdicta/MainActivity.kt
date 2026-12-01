@@ -89,19 +89,19 @@ private fun Panel() {
     ) {
         Text("Subdicta", style = MaterialTheme.typography.headlineSmall)
         Text(
-            "Po zrzucie ekranu pojawia się przycisk mikrofonu; podyktowany opis trafia do XMP pliku.",
+            "After a screenshot a mic button appears; the dictated description is written into the file's XMP.",
             style = MaterialTheme.typography.bodySmall,
         )
 
-        Section("Uprawnienia")
+        Section("Permissions")
         for (p in perms) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(p.label)
-                    if (!p.required) Text("zalecane", style = MaterialTheme.typography.labelSmall)
+                    if (!p.required) Text("recommended", style = MaterialTheme.typography.labelSmall)
                 }
                 Text(
-                    if (p.granted) "TAK" else "NIE",
+                    if (p.granted) "YES" else "NO",
                     color = if (p.granted) Ok else Missing,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(horizontal = 12.dp),
@@ -109,13 +109,13 @@ private fun Panel() {
                 OutlinedButton(onClick = {
                     val runtime = Perms.runtimePermission(p.kind)
                     if (runtime != null && !p.granted) ask.launch(runtime) else Perms.openSettings(context, p.kind)
-                }) { Text("Ustaw") }
+                }) { Text("Open") }
             }
         }
 
-        Section("Nasłuchiwanie")
+        Section("Listening")
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(if (listening) "Włączone" else "Wyłączone", Modifier.weight(1f))
+            Text(if (listening) "On" else "Off", Modifier.weight(1f))
             Switch(checked = listening, onCheckedChange = { on ->
                 app.prefs.listening = on
                 listening = on
@@ -125,18 +125,18 @@ private fun Panel() {
         val missing = perms.filter { it.required && !it.granted }
         if (listening && missing.isNotEmpty()) {
             Text(
-                "Brakuje: " + missing.joinToString { it.label },
+                "Missing: " + missing.joinToString { it.label },
                 color = Missing,
                 style = MaterialTheme.typography.bodySmall,
             )
         }
 
-        Section("Ostatnie screenshoty")
+        Section("Recent screenshots")
         RecentList(tick)
 
         Spacer(Modifier.height(16.dp))
-        val version = remember { runCatching { coreVersion() }.getOrElse { "błąd: ${it.message}" } }
-        Text("rdzeń Rust: $version", style = MaterialTheme.typography.labelSmall)
+        val version = remember { runCatching { coreVersion() }.getOrElse { "error: ${it.message}" } }
+        Text("Rust core: $version", style = MaterialTheme.typography.labelSmall)
     }
 }
 
@@ -155,14 +155,14 @@ private fun RecentList(tick: Int) {
         value = withContext(Dispatchers.IO) {
             context.subdicta.prefs.recent.map { path ->
                 path to when {
-                    !File(path).exists() -> "(plik nie istnieje)"
-                    else -> runCatching { readDescription(path) ?: "(brak opisu)" }
-                        .getOrElse { "błąd odczytu: ${it.message}" }
+                    !File(path).exists() -> "(file missing)"
+                    else -> runCatching { readDescription(path) ?: "(no description)" }
+                        .getOrElse { "read error: ${it.message}" }
                 }
             }
         }
     }
-    if (rows.isEmpty()) Text("Jeszcze nic.", style = MaterialTheme.typography.bodySmall)
+    if (rows.isEmpty()) Text("Nothing yet.", style = MaterialTheme.typography.bodySmall)
     for ((path, description) in rows) {
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(12.dp)) {

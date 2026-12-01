@@ -41,7 +41,7 @@ class SubdictaApp : Application() {
             }
             result.exceptionOrNull()?.let { Log.e(TAG, "write $path", it) }
             main.post {
-                val msg = result.fold({ "Zapisano opis" }, { "Nie zapisano: ${it.message}" })
+                val msg = result.fold({ "Description saved" }, { "Not saved: ${it.message}" })
                 Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
             }
         }

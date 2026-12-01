@@ -136,8 +136,8 @@ class ScreenshotService : Service() {
         )
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_mic)
-            .setContentTitle("Subdicta nasłuchuje")
-            .setContentText("Po zrzucie ekranu pojawi się mikrofon na 4 s.")
+            .setContentTitle("Subdicta is listening")
+            .setContentText("After a screenshot a mic button shows for 4 s.")
             .setContentIntent(open)
             .setOngoing(true)
             .build()
@@ -152,7 +152,7 @@ class ScreenshotService : Service() {
 
         fun createChannel(context: Context) {
             context.getSystemService(NotificationManager::class.java)?.createNotificationChannel(
-                NotificationChannel(CHANNEL, "Nasłuchiwanie screenshotów", NotificationManager.IMPORTANCE_MIN),
+                NotificationChannel(CHANNEL, "Screenshot watcher", NotificationManager.IMPORTANCE_MIN),
             )
         }
 

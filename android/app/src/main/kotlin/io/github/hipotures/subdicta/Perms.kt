@@ -20,11 +20,11 @@ object Perms {
     data class Item(val kind: Kind, val label: String, val required: Boolean, val granted: Boolean)
 
     fun all(context: Context): List<Item> = listOf(
-        Item(Kind.MIC, "Mikrofon", true, runtime(context, Manifest.permission.RECORD_AUDIO)),
-        Item(Kind.OVERLAY, "Wyświetlanie nad innymi aplikacjami", true, Settings.canDrawOverlays(context)),
-        Item(Kind.FILES, "Dostęp do wszystkich plików", true, Environment.isExternalStorageManager()),
-        Item(Kind.NOTIFICATIONS, "Powiadomienia", false, notifications(context)),
-        Item(Kind.BATTERY, "Bez optymalizacji baterii", false, battery(context)),
+        Item(Kind.MIC, "Microphone", true, runtime(context, Manifest.permission.RECORD_AUDIO)),
+        Item(Kind.OVERLAY, "Display over other apps", true, Settings.canDrawOverlays(context)),
+        Item(Kind.FILES, "All files access", true, Environment.isExternalStorageManager()),
+        Item(Kind.NOTIFICATIONS, "Notifications", false, notifications(context)),
+        Item(Kind.BATTERY, "Unrestricted battery", false, battery(context)),
     )
 
     fun runtime(context: Context, permission: String): Boolean =
