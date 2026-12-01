@@ -14,10 +14,15 @@ B-Ring then uploads it once, already described.
   At most one capture per 1/3 s. Power + volume still makes an ordinary system screenshot.
   A sideloaded app may need *App info → ⋮ → Allow restricted settings* before the service can be enabled.
 - **Format**: WebP lossless (default), PNG, or JPEG with a chosen quality.
-- **Crop**: full screen / without status and navigation bars (only cut when they are showing)
-  / the app window only. The bar after the shot can switch it for that one screenshot.
+- **Crop at first**: full screen / without status and navigation bars (only cut when they are
+  showing) / the app window only. *Crop* on the sheet then cuts out any part by hand (a frame
+  with corners and edges to drag; the three modes as presets); OCR is redone for the part.
+- **Long screenshot**: *Long* on the sheet hides it, swipes the app up half a screen at a time
+  (slow, held still before lifting, so nothing flings) and stitches the screens where their
+  pixels overlap (`capture/Stitch.kt`, `capture/LongShot.kt`); fixed top and bottom bars appear
+  once. Stops at the end of the page, when screens stop matching, at 12 screens or 16383 px.
 - **Sheet**: Save (with text), Skip / Back / tap outside (saved without text), plus the buttons
-  chosen in settings: Crop, Language, Share, Edit, Copy text (OCR), Discard (not saved).
+  chosen in settings: Crop, Language, Share, Edit, Copy text (OCR), Long, Discard (not saved).
 - **Writing**: MediaStore insert with `IS_PENDING=1`, bytes, then `IS_PENDING=0`.
 
 ### Metadata in the file
@@ -32,7 +37,8 @@ GPS if *Location* is on) and XMP `xmp:CreateDate`, `xmp:CreatorTool`, plus Subdi
 | `subdicta:SourceApp`, `subdicta:SourceAppLabel` | package and name of the app on screen |
 | `subdicta:OcrText`, `subdicta:OcrEngine` | text recognised on the phone (ML Kit, offline); only if any was found |
 | `subdicta:CapturedAt` | ISO 8601 with offset |
-| `subdicta:OriginalSize`, `subdicta:Crop`, `subdicta:CropRect` | full screen size, crop mode, kept rectangle |
+| `subdicta:OriginalSize`, `subdicta:Crop`, `subdicta:CropRect` | size before cropping (the whole long image for a long screenshot), crop (`none` / `system-bars` / `app-window` / `manual`), kept rectangle |
+| `subdicta:ScrollFrames` | long screenshot only: how many screens were stitched |
 | `subdicta:Format`, `subdicta:Quality` | `webp-lossless` / `png` / `jpeg` and JPEG quality |
 | `subdicta:Version` | app version with the commit (`0.1.<n>+<hash>`) |
 

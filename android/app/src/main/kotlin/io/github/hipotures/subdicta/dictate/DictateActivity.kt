@@ -58,6 +58,7 @@ import io.github.hipotures.subdicta.Perms
 import io.github.hipotures.subdicta.SubdictaApp.Companion.TAG
 import io.github.hipotures.subdicta.capture.Capture
 import io.github.hipotures.subdicta.capture.CaptureService
+import io.github.hipotures.subdicta.capture.Ocr
 import io.github.hipotures.subdicta.subdicta
 import io.github.hipotures.subdicta.ui.Panel
 import io.github.hipotures.subdicta.ui.SharpButton
@@ -75,7 +76,7 @@ import java.io.File
  * Two kinds of target:
  * - a capture Subdicta took itself ([startCapture]): "Save" writes the
  *   screenshot with the text in its metadata; "Skip", Back or a tap outside
- *   writes it without text; the bar can switch the crop, share, edit, copy
+ *   writes it without text; the bar can cut out a part (Crop), share, edit, copy
  *   the OCR text or discard it.
  * - a system screenshot (legacy watcher, [start]): "Save" writes a B-Ring
  *   metadata patch next to it; "Cancel" leaves it alone.
@@ -113,8 +114,34 @@ class DictateActivity : ComponentActivity() {
     private fun Sheet() {
         val c = Tm.colors
         val cap = capture
-        var crop by remember { mutableStateOf(cap?.crop ?: CropMode.NONE) }
+        // Bumped when the kept area changes, for the preview.
+        var area by remember { mutableStateOf(cap?.area()) }
+        var cropping by remember { mutableStateOf(false) }
         val actions = remember { subdicta.prefs.barActions }
+        if (cap != null && cropping) {
+            BackHandler { cropping = false }
+            CropView(
+                cap.full,
+                cap.area(),
+                presets = listOf(
+                    "Full" to cap.crops.getValue(CropMode.NONE),
+                    "No bars" to cap.crops.getValue(CropMode.SYSTEM_BARS),
+                    "App" to cap.crops.getValue(CropMode.APP_WINDOW),
+                ),
+                onDone = { r ->
+                    // A preset chosen as is stays that mode (crop names in the metadata).
+                    val mode = cap.crops.entries.firstOrNull { it.value == r }?.key
+                    if (mode != null) { cap.crop = mode; cap.manual = null } else cap.manual = r
+                    if (cap.area() != area) {
+                        if (subdicta.prefs.ocr) cap.ocr = Ocr.recognizeTall(cap.cropped(), SCREEN_PART)
+                        area = cap.area()
+                    }
+                    cropping = false
+                },
+                onCancel = { cropping = false },
+            )
+            return
+        }
         BackHandler { if (cap != null) skip() else cancel() }
         Box(
             Modifier
@@ -141,7 +168,7 @@ class DictateActivity : ComponentActivity() {
                 Panel(Modifier.border(TmDimens.bw1, c.line1, RectangleShape), title = title) {
                     // With the keyboard up there is no room for the preview.
                     if (cap != null && !WindowInsets.isImeVisible) {
-                        val preview = remember(crop) { cap.cropped(crop).asImageBitmap() }
+                        val preview = remember(area) { cap.cropped().asImageBitmap() }
                         Image(
                             preview,
                             "Screenshot preview",
@@ -169,10 +196,7 @@ class DictateActivity : ComponentActivity() {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(TmDimens.space2)) {
                             for (a in bar) {
                                 when (a) {
-                                    BarAction.CROP -> SharpButton("Crop: ${crop.short}", {
-                                        crop = CropMode.entries[(crop.ordinal + 1) % CropMode.entries.size]
-                                        cap?.crop = crop
-                                    })
+                                    BarAction.CROP -> SharpButton("Crop", { cropping = true })
                                     BarAction.LANGUAGE -> SharpButton(dictation.language, dictation::nextLanguage)
                                     BarAction.SHARE -> SharpButton("Share", { save(then = After.SHARE) })
                                     BarAction.EDIT -> SharpButton("Edit", { save(then = After.EDIT) })
@@ -200,13 +224,6 @@ class DictateActivity : ComponentActivity() {
             }
         }
     }
-
-    private val CropMode.short: String
-        get() = when (this) {
-            CropMode.NONE -> "full"
-            CropMode.SYSTEM_BARS -> "no bars"
-            CropMode.APP_WINDOW -> "app"
-        }
 
     private enum class After { NOTHING, SHARE, EDIT }
 
@@ -306,6 +323,8 @@ class DictateActivity : ComponentActivity() {
     companion object {
         private const val EXTRA_PATH = "path"
         private const val EXTRA_CAPTURE = "capture"
+        /** OCR of a long screenshot goes in parts of about a screen. */
+        private const val SCREEN_PART = 2400
 
         /** For a system screenshot (legacy watcher): the text becomes a patch. */
         fun start(context: Context, path: String) = launch(context, Intent().putExtra(EXTRA_PATH, path))

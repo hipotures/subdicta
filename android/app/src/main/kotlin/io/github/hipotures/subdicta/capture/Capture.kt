@@ -51,8 +51,14 @@ class Capture(
     /** OCR of the crop chosen at capture time; null when off or failed. */
     var ocr: CompletableFuture<Ocr.Result?> = CompletableFuture.completedFuture(null)
 
-    fun cropped(mode: CropMode = crop): Bitmap {
-        val r = crops[mode] ?: Rect(0, 0, full.width, full.height)
+    /** A part cut out by hand; overrides [crop]. */
+    var manual: Rect? = null
+
+    /** The kept area, in [full]'s pixels. */
+    fun area(): Rect = manual ?: crops[crop] ?: Rect(0, 0, full.width, full.height)
+
+    fun cropped(): Bitmap {
+        val r = area()
         return if (r.width() == full.width && r.height() == full.height) full
         else Bitmap.createBitmap(full, r.left, r.top, r.width(), r.height())
     }
@@ -81,7 +87,8 @@ class Capture(
         val bitmap = cropped()
         val ocrResult = runCatching { ocr.get(OCR_WAIT_S, TimeUnit.SECONDS) }.getOrNull()
         val loc = runCatching { location.get(LOCATION_WAIT_S, TimeUnit.SECONDS) }.getOrNull()
-        val rect = crops[crop]
+        val rect = area()
+        val whole = rect.left == 0 && rect.top == 0 && rect.right == full.width && rect.bottom == full.height
         val fields = CaptureFields(
             dictation = dictation?.trim()?.takeIf { it.isNotEmpty() },
             dictationLanguage = language.takeIf { !dictation.isNullOrBlank() },
@@ -92,8 +99,8 @@ class Capture(
             capturedAt = at.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
             originalWidth = full.width.toUInt(),
             originalHeight = full.height.toUInt(),
-            crop = crop.tag,
-            cropRect = if (crop == CropMode.NONE || rect == null) emptyList()
+            crop = if (manual != null) "manual" else crop.tag,
+            cropRect = if (whole) emptyList()
             else listOf(rect.left, rect.top, rect.right, rect.bottom).map { it.toUInt() },
             format = format.tag,
             quality = if (format == CaptureFormat.JPEG) quality.toUInt() else null,
@@ -132,7 +139,7 @@ class Capture(
             throw e
         }
         path(context, uri)?.let { context.subdicta.prefs.addRecent(it) }
-        Log.i(TAG, "capture $id saved: $uri (${bytes.size} bytes, ${bitmap.width}x${bitmap.height}, ${crop.tag})")
+        Log.i(TAG, "capture $id saved: $uri (${bytes.size} bytes, ${bitmap.width}x${bitmap.height}, ${if (manual != null) "manual" else crop.tag})")
         return uri
     }
 

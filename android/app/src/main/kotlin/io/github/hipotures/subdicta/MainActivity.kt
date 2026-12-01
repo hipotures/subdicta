@@ -232,7 +232,7 @@ private fun Screen(theme: ThemeChoice, onTheme: (ThemeChoice) -> Unit) {
                     }
                 }
             }
-            Group(title = "Crop") {
+            Group(title = "Crop at first") {
                 Column(Modifier.padding(TmDimens.panelPad)) {
                     Segmented(CropMode.entries, crop, { crop = it; prefs.crop = it }, {
                         when (it) {
@@ -241,7 +241,10 @@ private fun Screen(theme: ThemeChoice, onTheme: (ThemeChoice) -> Unit) {
                             CropMode.APP_WINDOW -> "App only"
                         }
                     })
-                    Text(crop.label, style = MaterialTheme.typography.bodySmall, color = c.text2, modifier = Modifier.padding(top = TmDimens.space1))
+                    Text(
+                        "${crop.label}. Crop on the screenshot's sheet cuts out any part.",
+                        style = MaterialTheme.typography.bodySmall, color = c.text2, modifier = Modifier.padding(top = TmDimens.space1),
+                    )
                 }
             }
             SwitchRow("Recognise text (OCR)", ocr, { ocr = it; prefs.ocr = it }, "On the phone, offline; saved as subdicta:OcrText")
