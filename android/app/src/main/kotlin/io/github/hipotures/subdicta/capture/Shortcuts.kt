@@ -38,31 +38,6 @@ object Shortcuts {
         set(context, KEYS, prefs.shortcutKeys)
     }
 
-    /** The Quick Settings tiles, in order. */
-    private const val TILES = "sysui_qs_tiles"
-
-    private fun tileSpec(context: Context) = "custom(${ComponentName(context, CaptureTileService::class.java).flattenToShortString()})"
-
-    private fun tiles(context: Context): List<String> =
-        Settings.Secure.getString(context.contentResolver, TILES).orEmpty().split(',').filter(String::isNotBlank)
-
-    /** Is the Screenshot tile in Quick Settings? */
-    fun tile(context: Context): Boolean {
-        val full = "custom(${ComponentName(context, CaptureTileService::class.java).flattenToString()})"
-        return tiles(context).any { it == tileSpec(context) || it == full }
-    }
-
-    /** Adds the tile at the end of the panel, or removes it. */
-    fun setTile(context: Context, on: Boolean) {
-        if (!canWrite(context) || tile(context) == on) return
-        val full = "custom(${ComponentName(context, CaptureTileService::class.java).flattenToString()})"
-        val others = tiles(context).filterNot { it == tileSpec(context) || it == full }
-        val wanted = if (on) others + tileSpec(context) else others
-        runCatching { Settings.Secure.putString(context.contentResolver, TILES, wanted.joinToString(",")) }
-            .onSuccess { Log.i(TAG, "tile ${if (on) "added" else "removed"}") }
-            .onFailure { Log.w(TAG, "cannot write $TILES", it) }
-    }
-
     private fun me(context: Context) = ComponentName(context, CaptureService::class.java).flattenToString()
 
     private fun list(context: Context, key: String): List<String> =

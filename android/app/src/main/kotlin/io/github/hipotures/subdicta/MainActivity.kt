@@ -184,21 +184,36 @@ private fun Screen(theme: ThemeChoice, onTheme: (ThemeChoice) -> Unit) {
                 "Power + volume down still makes an ordinary system screenshot.",
                 style = MaterialTheme.typography.bodySmall, color = c.text2,
             )
-            var tile by remember(tick) { mutableStateOf(Shortcuts.tile(context)) }
-            SwitchRow("Tile in Quick Settings", tile, { on ->
-                if (write) {
-                    tile = on
-                    Shortcuts.setTile(context, on)
-                } else if (on && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    // Without adb's permission Android can only offer to add it.
-                    context.getSystemService(StatusBarManager::class.java).requestAddTileService(
-                        ComponentName(context, CaptureTileService::class.java),
-                        "Screenshot",
-                        Icon.createWithResource(context, R.drawable.ic_capture),
-                        context.mainExecutor,
-                    ) { tick++ }
+            // Android lets apps add a tile (with the user's OK) but not remove
+            // or list them: removing is done in the panel's edit mode.
+            val tile = remember(tick) { prefs.tileAdded }
+            Row(Modifier.fillMaxWidth().heightIn(min = TmDimens.rowComfortable), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f).padding(end = TmDimens.space3)) {
+                    Text("Tile in Quick Settings", style = MaterialTheme.typography.bodyLarge, color = c.text)
+                    Text(
+                        if (tile) "\"Screenshot\" is in the pull-down panel; remove it there (✎ edit)"
+                        else "\"Screenshot\" in the pull-down panel",
+                        style = MaterialTheme.typography.bodySmall, color = c.text2,
+                    )
                 }
-            }, "\"Screenshot\" in the pull-down panel")
+                if (tile) {
+                    StatusPlate("Added", PlateMark.COMPLETE, small = true)
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    SharpButton("Add", {
+                        context.getSystemService(StatusBarManager::class.java).requestAddTileService(
+                            ComponentName(context, CaptureTileService::class.java),
+                            "Screenshot",
+                            Icon.createWithResource(context, R.drawable.ic_capture),
+                            context.mainExecutor,
+                        ) { result ->
+                            if (result == StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED ||
+                                result == StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED
+                            ) prefs.tileAdded = true
+                            tick++
+                        }
+                    })
+                }
+            }
         }
 
         Panel(title = "Capture") {

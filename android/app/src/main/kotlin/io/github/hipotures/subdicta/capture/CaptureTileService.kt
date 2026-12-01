@@ -6,10 +6,20 @@ import android.os.Build
 import android.provider.Settings
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
+import io.github.hipotures.subdicta.subdicta
 
 /** Quick Settings tile: takes a Subdicta screenshot of the app under the shade. */
 class CaptureTileService : TileService() {
+    override fun onTileAdded() {
+        subdicta.prefs.tileAdded = true
+    }
+
+    override fun onTileRemoved() {
+        subdicta.prefs.tileAdded = false
+    }
+
     override fun onStartListening() {
+        subdicta.prefs.tileAdded = true
         qsTile?.apply {
             state = Tile.STATE_INACTIVE
             subtitle = if (CaptureService.instance != null) null else "Enable in Subdicta"

@@ -71,6 +71,14 @@ class Prefs(context: Context) {
         get() = sp.getBoolean(KEY_SHORTCUT_KEYS, true)
         set(v) = sp.edit { putBoolean(KEY_SHORTCUT_KEYS, v) }
 
+    /**
+     * Is the Screenshot tile in Quick Settings? Apps may not read the tile
+     * list, so the tile reports it itself (added / removed / panel opened).
+     */
+    var tileAdded: Boolean
+        get() = sp.getBoolean(KEY_TILE_ADDED, false)
+        set(v) = sp.edit { putBoolean(KEY_TILE_ADDED, v) }
+
     /** Dictation languages (BCP 47), the first is the default. */
     var languages: List<String>
         get() = sp.getString(KEY_LANGUAGES, "pl-PL, en-US").orEmpty()
@@ -125,6 +133,7 @@ class Prefs(context: Context) {
         const val KEY_ON_DEVICE_SPEECH = "on_device_speech"
         const val KEY_SHORTCUT_BUTTON = "shortcut_button"
         const val KEY_SHORTCUT_KEYS = "shortcut_keys"
+        const val KEY_TILE_ADDED = "tile_added"
         const val KEY_LANGUAGES = "languages"
         const val KEY_BAR = "bar_actions"
         const val KEY_THEME = "theme"
