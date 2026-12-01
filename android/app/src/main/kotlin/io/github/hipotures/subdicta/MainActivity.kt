@@ -114,6 +114,7 @@ private fun Screen(theme: ThemeChoice, onTheme: (ThemeChoice) -> Unit) {
         tick++
     }
     var location by remember { mutableStateOf(prefs.location) }
+    var clipboard by remember { mutableStateOf(prefs.clipboard) }
     var listening by remember { mutableStateOf(prefs.listening) }
     val perms = remember(tick, location, listening) { Perms.all(context, prefs) }
     val missing = perms.filter { it.required && !it.granted }
@@ -249,6 +250,7 @@ private fun Screen(theme: ThemeChoice, onTheme: (ThemeChoice) -> Unit) {
             }
             SwitchRow("Recognise text (OCR)", ocr, { ocr = it; prefs.ocr = it }, "On the phone, offline; saved as subdicta:OcrText")
             SwitchRow("Location", location, { location = it; prefs.location = it }, "GPS coordinates in EXIF")
+            SwitchRow("Copy to the clipboard", clipboard, { clipboard = it; prefs.clipboard = it }, "Each saved screenshot, ready to paste")
             var onDevice by remember { mutableStateOf(prefs.onDeviceSpeech) }
             SwitchRow(
                 "Speech recognition on the phone",

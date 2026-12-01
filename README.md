@@ -23,6 +23,7 @@ B-Ring then uploads it once, already described.
   once. Stops at the end of the page, when screens stop matching, at 12 screens or 16383 px.
 - **Sheet**: Save (with text), Skip / Back / tap outside (saved without text), plus the buttons
   chosen in settings: Crop, Language, Share, Edit, Copy text (OCR), Long, Discard (not saved).
+- **Clipboard** (on by default): the saved file goes on the clipboard as a content URI, ready to paste.
 - **Writing**: MediaStore insert with `IS_PENDING=1`, bytes, then `IS_PENDING=0`.
 
 ### Metadata in the file

@@ -293,7 +293,12 @@ class DictateActivity : ComponentActivity() {
             app.main.post {
                 result.fold(
                     { uri ->
-                        Toast.makeText(app, if (text.isEmpty()) "Screenshot saved" else "Screenshot saved with text", Toast.LENGTH_SHORT).show()
+                        val copied = app.prefs.clipboard && runCatching {
+                            app.getSystemService(ClipboardManager::class.java)
+                                .setPrimaryClip(ClipData.newUri(app.contentResolver, "Screenshot", uri))
+                        }.onFailure { Log.w(TAG, "clipboard", it) }.isSuccess
+                        val what = if (text.isEmpty()) "Screenshot saved" else "Screenshot saved with text"
+                        Toast.makeText(app, if (copied) "$what and copied" else what, Toast.LENGTH_SHORT).show()
                         val mime = cap.format.mime
                         val intent = when (then) {
                             After.NOTHING -> null

@@ -57,6 +57,11 @@ class Prefs(context: Context) {
         get() = sp.getBoolean(KEY_LOCATION, true)
         set(v) = sp.edit { putBoolean(KEY_LOCATION, v) }
 
+    /** Put each saved screenshot on the clipboard, ready to paste. */
+    var clipboard: Boolean
+        get() = sp.getBoolean(KEY_CLIPBOARD, true)
+        set(v) = sp.edit { putBoolean(KEY_CLIPBOARD, v) }
+
     /** Speech recognition on the phone (offline, punctuation) instead of Google's online service. */
     var onDeviceSpeech: Boolean
         get() = sp.getBoolean(KEY_ON_DEVICE_SPEECH, false)
@@ -137,6 +142,7 @@ class Prefs(context: Context) {
         const val KEY_CROP = "crop"
         const val KEY_OCR = "ocr"
         const val KEY_LOCATION = "location"
+        const val KEY_CLIPBOARD = "clipboard"
         const val KEY_ON_DEVICE_SPEECH = "on_device_speech"
         const val KEY_SHORTCUT_BUTTON = "shortcut_button"
         const val KEY_SHORTCUT_KEYS = "shortcut_keys"
