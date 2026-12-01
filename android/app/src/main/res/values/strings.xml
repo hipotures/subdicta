@@ -3,6 +3,6 @@
     <string name="app_name">Subdicta</string>
     <string name="capture_service_label">Subdicta screenshot</string>
     <string name="capture_service_summary">Takes a screenshot, lets you dictate a note and saves both in one file.</string>
-    <string name="capture_service_description">Subdicta takes the screenshot itself, so the file is written once with your dictated note, the source app, the time, the location and recognised text in its metadata. It uses the screen only when you press the accessibility button or the Subdicta tile, and reads only which app is on screen and where the status and navigation bars are.</string>
+    <string name="capture_service_description">Subdicta takes the screenshot itself, so the file is written once with your dictated note, the source app, the time, the location and recognised text in its metadata. It uses the screen only when you press the accessibility button or the Subdicta tile, and reads only which app is on screen and where the status and navigation bars are. For a long screenshot it scrolls the app by swiping, as you would.</string>
     <string name="tile_label">Screenshot</string>
 </resources>
