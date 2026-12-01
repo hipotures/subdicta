@@ -141,6 +141,27 @@ class CaptureService : AccessibilityService() {
         DictateActivity.startCapture(this, capture.id)
     }
 
+    /**
+     * Long screenshot of a capture whose sheet has just gone away: scroll and
+     * stitch on a worker thread, then the sheet again with the result.
+     */
+    fun longShot(id: Long) {
+        val first = Capture.get(id) ?: return
+        Thread({
+            Thread.sleep(SHEET_GONE_MS)
+            val long = runCatching { LongShot(this, first).run() }
+                .onFailure { Log.e(TAG, "long shot", it) }.getOrDefault(first)
+            if (long !== first) {
+                if (subdicta.prefs.ocr) long.ocr = Ocr.recognizeTall(long.cropped(), first.full.height)
+                Capture.put(long)
+            }
+            main.post {
+                if (long === first) toast("Could not scroll this screen")
+                DictateActivity.startCapture(this, id)
+            }
+        }, "long-shot").start()
+    }
+
     /** The app the user is looking at: the focused/active application window. */
     private fun List<AccessibilityWindowInfo>.appWindow(): AccessibilityWindowInfo? {
         val apps = filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.root?.packageName != packageName }
@@ -207,6 +228,8 @@ class CaptureService : AccessibilityService() {
         private const val BUTTON_DELAY_MS = 150L
         private const val SHADE_DELAY_MS = 700L
         private const val LOCATION_TIMEOUT_MS = 3_000L
+        /** For the sheet (and the keyboard) to close before the first swipe. */
+        private const val SHEET_GONE_MS = 700L
 
         /** The running service, if the user has enabled it. */
         @Volatile var instance: CaptureService? = null

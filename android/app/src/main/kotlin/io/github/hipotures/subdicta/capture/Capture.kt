@@ -42,7 +42,12 @@ class Capture(
     val format: CaptureFormat,
     val quality: Int,
     val location: CompletableFuture<Location?>,
+    /** Screens stitched into [full] (a long screenshot), else 1. */
+    val frames: Int = 1,
 ) {
+    /** What was said before the sheet went away for a long screenshot. */
+    var draft = ""
+
     /** OCR of the crop chosen at capture time; null when off or failed. */
     var ocr: CompletableFuture<Ocr.Result?> = CompletableFuture.completedFuture(null)
 
@@ -92,6 +97,7 @@ class Capture(
             else listOf(rect.left, rect.top, rect.right, rect.bottom).map { it.toUInt() },
             format = format.tag,
             quality = if (format == CaptureFormat.JPEG) quality.toUInt() else null,
+            scrollFrames = frames.takeIf { it > 1 }?.toUInt(),
             version = BuildConfig.VERSION_NAME,
         )
         val exif = ExifFields(

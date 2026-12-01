@@ -217,6 +217,7 @@ fn sample_capture() -> capture::Capture {
         crop_rect: Some([0, 94, 1080, 2190]),
         format: "webp-lossless".into(),
         quality: None,
+        scroll_frames: Some(3),
         version: "0.1.20+525dae4".into(),
     }
 }
@@ -294,6 +295,7 @@ fn capture_packet_fields() {
     assert_eq!(capture::element(&p, "CropRect").as_deref(), Some("0,94,1080,2190"));
     assert_eq!(capture::element(&p, "OriginalSize").as_deref(), Some("1080x2316"));
     assert_eq!(capture::element(&p, "Quality"), None);
+    assert_eq!(capture::element(&p, "ScrollFrames").as_deref(), Some("3"));
     assert!(!p.contains("dc:description"));
 }
 

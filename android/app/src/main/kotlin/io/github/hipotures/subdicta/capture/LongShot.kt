@@ -1,0 +1,177 @@
+package io.github.hipotures.subdicta.capture
+
+import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Path
+import android.graphics.Rect
+import android.util.Log
+import android.view.Display
+import io.github.hipotures.subdicta.CropMode
+import io.github.hipotures.subdicta.SubdictaApp.Companion.TAG
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
+
+/**
+ * A long screenshot: from the screen already captured, swipe the app up by
+ * about half a screen, take the next screen, find how far the content really
+ * moved (from the pixels, [Stitch]) and keep only the new rows; until the
+ * page stops moving, a limit is reached or the screens no longer match.
+ *
+ * The swipe is slow and held still before lifting the finger, so the page
+ * does not fling on. Runs on its own thread; the service's callbacks on main.
+ */
+class LongShot(private val service: AccessibilityService, private val first: Capture) {
+    fun run(): Capture {
+        val full = first.full
+        val w = full.width
+        val h = full.height
+        // Match only inside the app window: the status bar's clock may change.
+        val app = first.crops[CropMode.APP_WINDOW] ?: Rect(0, 0, w, h)
+        val swipe = app.height() / 2
+
+        var prev = full
+        var prevRows = rows(full)
+        var top = app.top
+        var bottom = app.bottom
+        val offsets = mutableListOf<Int>()
+        val pieces = mutableListOf<Bitmap>()
+        var height = h
+        var why = "limit"
+        while (offsets.size < MAX_FRAMES - 1) {
+            if (!swipe(app, swipe)) { why = "gesture failed"; break }
+            Thread.sleep(SETTLE_MS)
+            val cur = screenshot() ?: run { why = "screenshot failed"; null } ?: break
+            val curRows = rows(cur)
+            if (offsets.isEmpty()) {
+                top = maxOf(top, Stitch.fixedTop(prevRows, curRows, h / 3))
+                bottom = minOf(bottom, h - Stitch.fixedBottom(prevRows, curRows, h / 3))
+                if (bottom - top < MIN_CONTENT) { why = "nothing scrolls"; break }
+            }
+            if (Stitch.same(prevRows, curRows, top, bottom)) { why = "end of page"; break }
+            val d = Stitch.offset(prevRows, curRows, top, bottom, swipe)
+            if (d == null) { why = "screens do not match"; break }
+            if (height + d > MAX_HEIGHT) { why = "too tall"; break }
+            offsets += d
+            height += d
+            pieces += Bitmap.createBitmap(cur, 0, bottom - d, w, d)
+            if (prev !== full) prev.recycle()
+            prev = cur
+            prevRows = curRows
+        }
+        Log.i(TAG, "long shot: ${offsets.size + 1} screens, offsets $offsets, content $top..$bottom, stop: $why")
+        if (offsets.isEmpty()) return first
+
+        val out = Bitmap.createBitmap(w, height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        canvas.drawBitmap(full, Rect(0, 0, w, bottom), Rect(0, 0, w, bottom), null)
+        var y = bottom
+        for (p in pieces) {
+            canvas.drawBitmap(p, 0f, y.toFloat(), null)
+            y += p.height
+            p.recycle()
+        }
+        canvas.drawBitmap(prev, Rect(0, bottom, w, h), Rect(0, y, w, y + h - bottom), null)
+        if (prev !== full) prev.recycle()
+
+        val extra = height - h
+        return Capture(
+            id = first.id,
+            full = out,
+            at = first.at,
+            sourceApp = first.sourceApp,
+            sourceAppLabel = first.sourceAppLabel,
+            crops = first.crops.mapValues { (_, r) -> Rect(r.left, r.top, r.right, r.bottom + if (r.bottom >= bottom) extra else 0) },
+            crop = first.crop,
+            format = first.format,
+            quality = first.quality,
+            location = first.location,
+            frames = offsets.size + 1,
+        ).also { it.draft = first.draft }
+    }
+
+    /** Row fingerprints, ignoring the side edges (scroll bars come and go). */
+    private fun rows(b: Bitmap): Stitch.Rows {
+        val w = b.width
+        val from = w * 3 / 100
+        val to = w - w * 5 / 100
+        val line = IntArray(w)
+        val hash = LongArray(b.height)
+        val flat = BooleanArray(b.height)
+        for (y in 0 until b.height) {
+            b.getPixels(line, 0, w, 0, y, w, 1)
+            var hsh = -0x340d631b7bdddcdbL
+            var same = true
+            val p0 = line[from]
+            for (x in from until to) {
+                val p = line[x]
+                hsh = (hsh xor p.toLong()) * 0x100000001b3L
+                if (p != p0) same = false
+            }
+            hash[y] = hsh
+            flat[y] = same
+        }
+        return Stitch.Rows(hash, flat)
+    }
+
+    /** Swipe up by [distance] in the middle of [area], then hold still and lift. */
+    private fun swipe(area: Rect, distance: Int): Boolean {
+        val x = area.exactCenterX()
+        val y0 = area.top + area.height() * 3 / 4f
+        val y1 = y0 - distance
+        val move = GestureDescription.StrokeDescription(Path().apply { moveTo(x, y0); lineTo(x, y1) }, 0, SWIPE_MS, true)
+        val hold = move.continueStroke(Path().apply { moveTo(x, y1); lineTo(x, y1) }, 0, HOLD_MS, false)
+        val done = CompletableFuture<Boolean>()
+        val second = object : AccessibilityService.GestureResultCallback() {
+            override fun onCompleted(g: GestureDescription?) { done.complete(true) }
+            override fun onCancelled(g: GestureDescription?) { done.complete(false) }
+        }
+        val firstCb = object : AccessibilityService.GestureResultCallback() {
+            override fun onCompleted(g: GestureDescription?) {
+                // Straight away: the finger stays down until the next part comes.
+                if (!service.dispatchGesture(GestureDescription.Builder().addStroke(hold).build(), second, null)) done.complete(false)
+            }
+            override fun onCancelled(g: GestureDescription?) { done.complete(false) }
+        }
+        service.mainExecutor.execute {
+            if (!service.dispatchGesture(GestureDescription.Builder().addStroke(move).build(), firstCb, null)) done.complete(false)
+        }
+        return runCatching { done.get(SWIPE_MS + HOLD_MS + 2_000, TimeUnit.MILLISECONDS) }.getOrDefault(false)
+    }
+
+    private fun screenshot(): Bitmap? {
+        repeat(3) {
+            val out = CompletableFuture<Bitmap?>()
+            var retry = false
+            service.takeScreenshot(Display.DEFAULT_DISPLAY, service.mainExecutor, object : AccessibilityService.TakeScreenshotCallback {
+                override fun onSuccess(result: AccessibilityService.ScreenshotResult) {
+                    out.complete(result.hardwareBuffer.use { buffer ->
+                        Bitmap.wrapHardwareBuffer(buffer, result.colorSpace)?.copy(Bitmap.Config.ARGB_8888, false)
+                    })
+                }
+
+                override fun onFailure(errorCode: Int) {
+                    Log.w(TAG, "long shot: takeScreenshot failed: $errorCode")
+                    retry = errorCode == AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT
+                    out.complete(null)
+                }
+            })
+            val b = runCatching { out.get(5, TimeUnit.SECONDS) }.getOrNull()
+            if (b != null || !retry) return b
+            Thread.sleep(400)
+        }
+        return null
+    }
+
+    companion object {
+        /** Screens at most, and the height a WebP can hold. */
+        const val MAX_FRAMES = 12
+        const val MAX_HEIGHT = 16_383
+        private const val MIN_CONTENT = 300
+        private const val SWIPE_MS = 700L
+        private const val HOLD_MS = 250L
+        /** For the page (and an overscroll stretch) to come to rest. */
+        private const val SETTLE_MS = 450L
+    }
+}

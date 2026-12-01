@@ -24,6 +24,7 @@ enum class BarAction(val label: String) {
     SHARE("Share"),
     EDIT("Edit"),
     COPY_TEXT("Copy text"),
+    LONG("Long screenshot"),
     DISCARD("Discard"),
 }
 
@@ -85,11 +86,17 @@ class Prefs(context: Context) {
             .split(',', ' ').map { it.trim() }.filter { it.isNotEmpty() }.ifEmpty { listOf("pl-PL") }
         set(v) = sp.edit { putString(KEY_LANGUAGES, v.joinToString(", ")) }
 
+    /** Buttons added in an update are shown until the user changes the choice. */
     var barActions: Set<BarAction>
-        get() = sp.getStringSet(KEY_BAR, null)
-            ?.mapNotNull { n -> BarAction.entries.firstOrNull { it.name == n } }?.toSet()
-            ?: setOf(BarAction.CROP, BarAction.LANGUAGE, BarAction.SHARE, BarAction.DISCARD)
-        set(v) = sp.edit { putStringSet(KEY_BAR, v.map { it.name }.toSet()) }
+        get() {
+            val saved = sp.getStringSet(KEY_BAR, null) ?: return DEFAULT_BAR
+            val known = sp.getStringSet(KEY_BAR_KNOWN, null) ?: OLD_BAR
+            return BarAction.entries.filter { it.name in saved || (it.name !in known && it in DEFAULT_BAR) }.toSet()
+        }
+        set(v) = sp.edit {
+            putStringSet(KEY_BAR, v.map { it.name }.toSet())
+            putStringSet(KEY_BAR_KNOWN, BarAction.entries.map { it.name }.toSet())
+        }
 
     var theme: ThemeChoice
         get() = enumPref(KEY_THEME, ThemeChoice.SYSTEM)
@@ -136,6 +143,10 @@ class Prefs(context: Context) {
         const val KEY_TILE_ADDED = "tile_added"
         const val KEY_LANGUAGES = "languages"
         const val KEY_BAR = "bar_actions"
+        const val KEY_BAR_KNOWN = "bar_actions_known"
+        private val DEFAULT_BAR = setOf(BarAction.CROP, BarAction.LANGUAGE, BarAction.SHARE, BarAction.LONG, BarAction.DISCARD)
+        /** The buttons there were before the list of known ones was kept. */
+        private val OLD_BAR = setOf("CROP", "LANGUAGE", "SHARE", "EDIT", "COPY_TEXT", "DISCARD")
         const val KEY_THEME = "theme"
         const val KEY_LISTENING = "listening"
         const val KEY_RECENT = "recent"

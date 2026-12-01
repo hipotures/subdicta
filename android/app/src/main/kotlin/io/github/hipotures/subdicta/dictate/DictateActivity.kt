@@ -57,6 +57,7 @@ import io.github.hipotures.subdicta.CropMode
 import io.github.hipotures.subdicta.Perms
 import io.github.hipotures.subdicta.SubdictaApp.Companion.TAG
 import io.github.hipotures.subdicta.capture.Capture
+import io.github.hipotures.subdicta.capture.CaptureService
 import io.github.hipotures.subdicta.subdicta
 import io.github.hipotures.subdicta.ui.Panel
 import io.github.hipotures.subdicta.ui.SharpButton
@@ -93,6 +94,7 @@ class DictateActivity : ComponentActivity() {
         Log.i(TAG, "dictation opened for ${capture?.id ?: path}")
         val prefs = subdicta.prefs
         dictation = Dictation(this, prefs.languages, prefs.onDeviceSpeech)
+        capture?.let { dictation.prefill(it.draft) }
         enableEdgeToEdge()
         setContent { SubdictaTheme(prefs.theme) { Sheet() } }
         if (Perms.runtime(this, Manifest.permission.RECORD_AUDIO)) dictation.start()
@@ -175,6 +177,7 @@ class DictateActivity : ComponentActivity() {
                                     BarAction.SHARE -> SharpButton("Share", { save(then = After.SHARE) })
                                     BarAction.EDIT -> SharpButton("Edit", { save(then = After.EDIT) })
                                     BarAction.COPY_TEXT -> SharpButton("Copy text", ::copyOcr)
+                                    BarAction.LONG -> if (cap != null && cap.frames == 1) SharpButton("Long", ::longShot)
                                     BarAction.DISCARD -> SharpButton("Discard", ::discard, danger = true)
                                 }
                             }
@@ -227,6 +230,19 @@ class DictateActivity : ComponentActivity() {
     }
 
     private fun cancel() = close()
+
+    /** The sheet goes; the service scrolls the app, stitches and opens it again. */
+    private fun longShot() {
+        val cap = capture ?: return
+        val service = CaptureService.instance
+        if (service == null) {
+            Toast.makeText(this, "Subdicta's screenshot service is off", Toast.LENGTH_SHORT).show()
+            return
+        }
+        cap.draft = dictation.text.text
+        close()
+        service.longShot(cap.id)
+    }
 
     private fun discard() {
         capture?.let { Capture.remove(it.id) }

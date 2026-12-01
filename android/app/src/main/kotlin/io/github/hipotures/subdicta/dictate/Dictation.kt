@@ -51,12 +51,16 @@ class Dictation(private val context: Context, languages: List<String>, private v
         text = value
     }
 
+    /** Text already there (said before a long screenshot); dictation goes on after it. */
+    fun prefill(value: String) {
+        if (value.isNotEmpty()) show(value)
+    }
+
     fun nextLanguage() {
         language = languages[(languages.indexOf(language) + 1) % languages.size]
         if (listening) start() else status = "Language: $language"
     }
 
-    /** Pause / resume; what was said so far stays. */
     /** Pause keeps what was said, including the sentence in progress; Resume goes on. */
     fun toggle() = if (listening) stop("Paused — Resume to go on.", flush = true) else start()
 

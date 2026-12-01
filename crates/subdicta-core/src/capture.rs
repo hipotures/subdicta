@@ -29,6 +29,8 @@ pub struct Capture {
     /// e.g. `webp-lossless`, `png`, `jpeg`.
     pub format: String,
     pub quality: Option<u32>,
+    /// A long (scrolling) screenshot: how many screens were stitched.
+    pub scroll_frames: Option<u32>,
     /// The app that wrote the file: version and commit.
     pub version: String,
 }
@@ -55,6 +57,7 @@ pub fn packet(c: &Capture) -> String {
     field(&mut body, "CropRect", rect.as_deref());
     field(&mut body, "Format", Some(&c.format));
     field(&mut body, "Quality", c.quality.map(|q| q.to_string()).as_deref());
+    field(&mut body, "ScrollFrames", c.scroll_frames.map(|n| n.to_string()).as_deref());
     field(&mut body, "Version", Some(&c.version));
     let attrs = format!(
         "rdf:about=\"\" xmlns:subdicta=\"{NS_SUBDICTA}\" xmlns:xmp=\"{NS_XMP}\" \

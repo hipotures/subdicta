@@ -90,6 +90,9 @@ pub struct CaptureFields {
     pub crop_rect: Vec<u32>,
     pub format: String,
     pub quality: Option<u32>,
+    /// A long (scrolling) screenshot: how many screens were stitched.
+    #[uniffi(default = None)]
+    pub scroll_frames: Option<u32>,
     pub version: String,
 }
 
@@ -137,6 +140,7 @@ pub fn embed_capture(image: Vec<u8>, fields: CaptureFields, exif: ExifFields) ->
         crop_rect,
         format: fields.format,
         quality: fields.quality,
+        scroll_frames: fields.scroll_frames,
         version: fields.version,
     };
     let gps = match (exif.latitude, exif.longitude) {
