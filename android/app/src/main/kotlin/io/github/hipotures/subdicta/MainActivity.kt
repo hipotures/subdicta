@@ -27,6 +27,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -120,9 +123,14 @@ private fun Screen(theme: ThemeChoice, onTheme: (ThemeChoice) -> Unit) {
     val missing = perms.filter { it.required && !it.granted }
     val c = Tm.colors
 
-    // Top bar (level 1 region).
+    // Top bar (level 1 region), closed by a level 1 line so the content scrolls under an edge.
     Row(
-        Modifier.fillMaxWidth().background(c.chrome).statusBarsPadding().heightIn(min = TmDimens.topbarH)
+        Modifier.fillMaxWidth().background(c.chrome)
+            .drawBehind {
+                val w = TmDimens.bw1.toPx()
+                drawRect(c.line1, Offset(0f, size.height - w), Size(size.width, w))
+            }
+            .statusBarsPadding().heightIn(min = TmDimens.topbarH)
             .padding(horizontal = TmDimens.regionPad),
         verticalAlignment = Alignment.CenterVertically,
     ) {
