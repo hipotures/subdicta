@@ -21,7 +21,21 @@ class Prefs(context: Context) {
         sp.edit { putString(KEY_RECENT, list.joinToString("\n")) }
     }
 
+    /** The description saved for a screenshot (the patch file goes away once B-Ring takes it). */
+    fun description(path: String): String? = sp.getString(KEY_DESC + path, null)
+
+    @Synchronized
+    fun setDescription(path: String, text: String) {
+        val keep = recent.map { KEY_DESC + it }.toSet() + (KEY_DESC + path)
+        sp.edit {
+            // Only descriptions of listed screenshots are kept.
+            sp.all.keys.filter { it.startsWith(KEY_DESC) && it !in keep }.forEach { remove(it) }
+            putString(KEY_DESC + path, text)
+        }
+    }
+
     private companion object {
+        const val KEY_DESC = "desc:"
         const val KEY_LISTENING = "listening"
         const val KEY_RECENT = "recent"
         const val RECENT_MAX = 5

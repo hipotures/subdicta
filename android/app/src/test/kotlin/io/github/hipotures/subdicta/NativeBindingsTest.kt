@@ -3,7 +3,9 @@ package io.github.hipotures.subdicta
 import io.github.hipotures.subdicta.ffi.MetaException
 import io.github.hipotures.subdicta.ffi.isScreenshot
 import io.github.hipotures.subdicta.ffi.readDescription
+import io.github.hipotures.subdicta.ffi.readPatch
 import io.github.hipotures.subdicta.ffi.writeDescription
+import io.github.hipotures.subdicta.ffi.writePatch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -56,5 +58,17 @@ class NativeBindingsTest {
     @Test fun screenshotFilter() {
         assertTrue(isScreenshot("/storage/emulated/0/Pictures/Screenshots/Screenshot_1.png"))
         assertFalse(isScreenshot("/storage/emulated/0/DCIM/Camera/IMG_1.jpg"))
+    }
+
+    @Test
+    fun patchNextToImage() {
+        val img = image("jpg")
+        val before = img.readBytes()
+        val patch = writePatch(img.path, "test", "Zażółć gęślą jaźń")
+        assertEquals(img.path + ".xmp", patch)
+        assertTrue(before.contentEquals(img.readBytes()))
+        assertEquals("Zażółć gęślą jaźń", readPatch(img.path))
+        File(patch).delete()
+        assertNull(readPatch(img.path))
     }
 }

@@ -1,11 +1,13 @@
-//! Subdicta core: a screenshot's description kept in the image file itself,
-//! as XMP `dc:description` (PNG `iTXt`, JPEG `APP1`).
+//! Subdicta core: a screenshot's description as XMP `dc:description`, either
+//! in a B-Ring metadata patch next to the image ([`patch`], what the app uses)
+//! or in the image file itself (PNG `iTXt`, JPEG `APP1`).
 //!
 //! Byte-level only, no image decoding: pixels and every other chunk/segment
 //! are copied verbatim.
 
 mod crc;
 pub mod jpeg;
+pub mod patch;
 pub mod png;
 pub mod xmp;
 
@@ -23,6 +25,8 @@ pub enum Error {
     Malformed(&'static str),
     #[error("description too long for a JPEG XMP segment")]
     TooLarge,
+    #[error("a .xmp sidecar that is not a B-Ring patch is in the way")]
+    SidecarExists,
     #[error(transparent)]
     Io(#[from] std::io::Error),
 }

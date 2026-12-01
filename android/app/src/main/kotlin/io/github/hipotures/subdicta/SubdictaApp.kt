@@ -7,9 +7,8 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import android.widget.Toast
-import io.github.hipotures.subdicta.ffi.writeDescription
+import io.github.hipotures.subdicta.ffi.writePatch
 import io.github.hipotures.subdicta.watch.ScreenshotService
-import java.io.File
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
@@ -27,19 +26,21 @@ class SubdictaApp : Application() {
     }
 
     /**
-     * Writes [text] into the screenshot's XMP (Rust), bumps its mtime and has
-     * MediaStore rescan it, so the gallery and backup apps see the new version.
-     * Runs after the dictation dialog has already closed; the result is a toast.
+     * Saves [text] as a B-Ring metadata patch (`<screenshot>.xmp` next to the
+     * screenshot, written by Rust); the screenshot itself is not touched, so
+     * B-Ring does not upload it twice. The patch is announced to MediaStore so
+     * sync apps notice it. Runs after the dictation dialog has already closed;
+     * the result is a toast.
      */
     fun saveDescription(path: String, text: String) {
         io.execute {
             val result = runCatching {
-                writeDescription(path, text)
-                // The write already moved the mtime; make sure even if FUSE kept it.
-                File(path).setLastModified(System.currentTimeMillis())
-                MediaScannerConnection.scanFile(this, arrayOf(path), null, null)
+                val patch = writePatch(path, packageName, text)
+                prefs.setDescription(path, text)
+                MediaScannerConnection.scanFile(this, arrayOf(patch), null, null)
+                Log.i(TAG, "patch written $patch")
             }
-            result.exceptionOrNull()?.let { Log.e(TAG, "write $path", it) }
+            result.exceptionOrNull()?.let { Log.e(TAG, "patch for $path", it) }
             main.post {
                 val msg = result.fold({ "Description saved" }, { "Not saved: ${it.message}" })
                 Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()

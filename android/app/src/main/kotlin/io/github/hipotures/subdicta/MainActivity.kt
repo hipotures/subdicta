@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import io.github.hipotures.subdicta.ffi.coreVersion
 import io.github.hipotures.subdicta.ffi.readDescription
+import io.github.hipotures.subdicta.ffi.readPatch
 import io.github.hipotures.subdicta.watch.ScreenshotService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -89,7 +90,7 @@ private fun Panel() {
     ) {
         Text("Subdicta", style = MaterialTheme.typography.headlineSmall)
         Text(
-            "After a screenshot a mic button appears; the dictated description is written into the file's XMP.",
+            "After a screenshot a mic button appears. The dictated description is saved as an XMP patch next to the screenshot; B-Ring applies it on the Ring and removes it.",
             style = MaterialTheme.typography.bodySmall,
         )
 
@@ -160,27 +161,40 @@ private fun Section(title: String) {
     HorizontalDivider()
 }
 
-/** The last screenshots with the description read back from the file itself (via Rust). */
+/**
+ * The last screenshots with their description and where it is: the pending
+ * patch next to the file, already taken by B-Ring, or (older test files) in
+ * the image's own XMP.
+ */
 @Composable
 private fun RecentList(tick: Int) {
     val context = LocalContext.current
-    val rows by produceState(emptyList<Pair<String, String>>(), tick) {
+    val rows by produceState(emptyList<Triple<String, String, String?>>(), tick) {
         value = withContext(Dispatchers.IO) {
-            context.subdicta.prefs.recent.map { path ->
-                path to when {
-                    !File(path).exists() -> "(file missing)"
-                    else -> runCatching { readDescription(path) ?: "(no description)" }
-                        .getOrElse { "read error: ${it.message}" }
-                }
+            val prefs = context.subdicta.prefs
+            prefs.recent.map { path ->
+                runCatching {
+                    val pending = readPatch(path)
+                    val saved = prefs.description(path)
+                    val inFile = if (File(path).exists()) readDescription(path) else null
+                    when {
+                        pending != null -> Triple(path, pending, "waiting for B-Ring")
+                        saved != null -> Triple(path, saved, "taken by B-Ring")
+                        inFile != null -> Triple(path, inFile, "in the image file")
+                        !File(path).exists() -> Triple(path, "(file missing)", null)
+                        else -> Triple(path, "(no description)", null)
+                    }
+                }.getOrElse { Triple(path, "read error: ${it.message}", null) }
             }
         }
     }
     if (rows.isEmpty()) Text("Nothing yet.", style = MaterialTheme.typography.bodySmall)
-    for ((path, description) in rows) {
+    for ((path, description, state) in rows) {
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(12.dp)) {
                 Text(File(path).name, style = MaterialTheme.typography.labelMedium)
                 Text(description, style = MaterialTheme.typography.bodySmall)
+                if (state != null) Text(state, style = MaterialTheme.typography.labelSmall, color = Ok)
             }
         }
     }

@@ -25,7 +25,9 @@ impl From<subdicta_core::Error> for MetaError {
         match e {
             subdicta_core::Error::Io(_) => Self::Io { msg },
             subdicta_core::Error::Unsupported => Self::Unsupported { msg },
-            subdicta_core::Error::Malformed(_) | subdicta_core::Error::TooLarge => {
+            subdicta_core::Error::Malformed(_)
+            | subdicta_core::Error::TooLarge
+            | subdicta_core::Error::SidecarExists => {
                 Self::Malformed { msg }
             }
         }
@@ -54,4 +56,19 @@ pub fn read_description(path: String) -> Result<Option<String>, MetaError> {
 #[uniffi::export]
 pub fn write_description(path: String, text: String) -> Result<(), MetaError> {
     Ok(subdicta_core::write_description_file(Path::new(&path), &text)?)
+}
+
+/// Writes (or updates) the B-Ring metadata patch `<path>.xmp` next to the
+/// image with `text` as its description; returns the patch path.
+#[uniffi::export]
+pub fn write_patch(path: String, producer: String, text: String) -> Result<String, MetaError> {
+    let patch = subdicta_core::patch::write_patch_file(Path::new(&path), &producer, &text)?;
+    Ok(patch.to_string_lossy().into_owned())
+}
+
+/// The description in the image's pending patch, or null when there is none
+/// (never written, or already picked up by B-Ring).
+#[uniffi::export]
+pub fn read_patch(path: String) -> Result<Option<String>, MetaError> {
+    Ok(subdicta_core::patch::read_patch_file(Path::new(&path))?)
 }

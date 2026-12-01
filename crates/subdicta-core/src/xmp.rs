@@ -73,18 +73,22 @@ fn description_element(text: &str) -> String {
     )
 }
 
-/// A minimal packet holding only `dc:description`.
-pub fn new_packet(text: &str) -> String {
+/// An XMP packet with one empty `rdf:Description` carrying `attrs`.
+pub fn empty_packet(attrs: &str) -> String {
     format!(
         "<?xpacket begin=\"\u{FEFF}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n\
          <x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\n\
          <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n\
-         <rdf:Description rdf:about=\"\">{}</rdf:Description>\n\
+         <rdf:Description {attrs}></rdf:Description>\n\
          </rdf:RDF>\n\
          </x:xmpmeta>\n\
-         <?xpacket end=\"w\"?>",
-        description_element(text)
+         <?xpacket end=\"w\"?>"
     )
+}
+
+/// A minimal packet holding only `dc:description`.
+pub fn new_packet(text: &str) -> String {
+    set_description(Some(&empty_packet("rdf:about=\"\"")), text)
 }
 
 /// `existing` with its `dc:description` set to `text` (replaced or added),

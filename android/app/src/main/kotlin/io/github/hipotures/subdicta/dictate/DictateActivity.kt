@@ -203,7 +203,12 @@ class DictateActivity : Activity() {
         programmatic = false
     }
 
+    /** Set by the first save: Enter reaches the editor listener twice (key and IME action). */
+    private var saved = false
+
     private fun save() {
+        if (saved) return
+        saved = true
         val text = field.text.toString().trim()
         if (text.isNotEmpty()) subdicta.saveDescription(path, text)
         close()

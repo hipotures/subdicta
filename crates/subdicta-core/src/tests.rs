@@ -142,3 +142,58 @@ fn screenshot_paths() {
     assert!(!is_screenshot("/storage/emulated/0/Pictures/Screenshots/clip.mp4"));
     assert!(!is_screenshot("/storage/emulated/0/Android/data/x/Screenshots/a.png"));
 }
+
+#[test]
+fn patch_is_written_next_to_the_image_which_stays_untouched() {
+    let dir = tempfile::tempdir().unwrap();
+    let image = dir.path().join("Screenshot_20261201_121847_Google.jpg");
+    std::fs::write(&image, tiny_jpeg()).unwrap();
+    let path = patch::write_patch_file(&image, "io.github.hipotures.subdicta", POLISH).unwrap();
+    assert_eq!(path, dir.path().join("Screenshot_20261201_121847_Google.jpg.xmp"));
+    assert_eq!(std::fs::read(&image).unwrap(), tiny_jpeg());
+    let packet = std::fs::read_to_string(&path).unwrap();
+    assert!(patch::is_patch(&packet));
+    assert!(packet.contains("bring:target=\"Screenshot_20261201_121847_Google.jpg\""));
+    assert!(packet.contains("bring:createdBy=\"io.github.hipotures.subdicta\""));
+    assert_eq!(patch::read_patch_file(&image).unwrap().as_deref(), Some(POLISH));
+    // Only the patch is left: no temp file.
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+}
+
+#[test]
+fn patch_update_keeps_other_producers_fields() {
+    let dir = tempfile::tempdir().unwrap();
+    let image = dir.path().join("Screenshot_1.png");
+    let path = patch::write_patch_file(&image, "first", "old").unwrap();
+    let with_title = std::fs::read_to_string(&path)
+        .unwrap()
+        .replace("</rdf:Description>", "<dc:title>kept</dc:title></rdf:Description>");
+    std::fs::write(&path, with_title).unwrap();
+    patch::write_patch_file(&image, "second", "new").unwrap();
+    let packet = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(xmp::description(&packet).as_deref(), Some("new"));
+    assert!(packet.contains("<dc:title>kept</dc:title>"));
+    assert!(packet.contains("bring:createdBy=\"first\""));
+    assert_eq!(packet.matches("<dc:description").count(), 1);
+}
+
+#[test]
+fn foreign_sidecar_is_not_overwritten() {
+    let dir = tempfile::tempdir().unwrap();
+    let image = dir.path().join("Screenshot_1.jpg");
+    let sidecar = dir.path().join("Screenshot_1.jpg.xmp");
+    let foreign = xmp::new_packet("darktable");
+    std::fs::write(&sidecar, &foreign).unwrap();
+    assert!(matches!(
+        patch::write_patch_file(&image, "p", "x"),
+        Err(Error::SidecarExists)
+    ));
+    assert_eq!(std::fs::read_to_string(&sidecar).unwrap(), foreign);
+    assert_eq!(patch::read_patch_file(&image).unwrap(), None);
+}
+
+#[test]
+fn no_patch_reads_as_none() {
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(patch::read_patch_file(&dir.path().join("a.jpg")).unwrap(), None);
+}
