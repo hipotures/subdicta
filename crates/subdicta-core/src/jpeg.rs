@@ -107,3 +107,45 @@ pub fn with_xmp(bytes: &[u8], packet: &str) -> Result<Vec<u8>, Error> {
     out.extend_from_slice(rest);
     Ok(out)
 }
+
+fn app1(header: &[u8], body: &[u8]) -> Result<Vec<u8>, Error> {
+    let len = u16::try_from(2 + header.len() + body.len()).map_err(|_| Error::TooLarge)?;
+    let mut out = Vec::with_capacity(usize::from(len) + 2);
+    out.extend_from_slice(&[0xFF, APP1]);
+    out.extend_from_slice(&len.to_be_bytes());
+    out.extend_from_slice(header);
+    out.extend_from_slice(body);
+    Ok(out)
+}
+
+/// `bytes` with EXIF (raw TIFF; `None` keeps the current one) and XMP
+/// replaced: Exif `APP1` right after `APP0`, then the XMP `APP1`.
+pub fn with_metadata(bytes: &[u8], tiff: Option<&[u8]>, packet: &str) -> Result<Vec<u8>, Error> {
+    let xmp = app1(XMP_HEADER, packet.as_bytes())?;
+    let exif = tiff.map(|t| app1(EXIF_HEADER, t)).transpose()?;
+    let (segments, rest) = segments(bytes)?;
+    let kept: Vec<_> = segments
+        .iter()
+        .filter(|s| !s.is_xmp() && !(exif.is_some() && s.is_exif()))
+        .collect();
+    let at = kept.iter().take_while(|s| s.marker == APP0 || s.is_exif()).count();
+    let mut out = Vec::with_capacity(bytes.len() + xmp.len() + exif.as_ref().map_or(0, Vec::len));
+    out.extend_from_slice(&[0xFF, 0xD8]);
+    let insert = |out: &mut Vec<u8>| {
+        if let Some(e) = &exif {
+            out.extend_from_slice(e);
+        }
+        out.extend_from_slice(&xmp);
+    };
+    for (i, segment) in kept.iter().enumerate() {
+        if i == at {
+            insert(&mut out);
+        }
+        out.extend_from_slice(segment.raw);
+    }
+    if at == kept.len() {
+        insert(&mut out);
+    }
+    out.extend_from_slice(rest);
+    Ok(out)
+}

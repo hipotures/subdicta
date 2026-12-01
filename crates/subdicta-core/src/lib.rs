@@ -5,10 +5,13 @@
 //! Byte-level only, no image decoding: pixels and every other chunk/segment
 //! are copied verbatim.
 
+pub mod capture;
 mod crc;
+pub mod exif;
 pub mod jpeg;
 pub mod patch;
 pub mod png;
+pub mod webp;
 pub mod xmp;
 
 #[cfg(test)]
@@ -19,7 +22,7 @@ use std::path::Path;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("unsupported file format (PNG or JPEG expected)")]
+    #[error("unsupported file format (PNG, JPEG or WebP expected)")]
     Unsupported,
     #[error("malformed file: {0}")]
     Malformed(&'static str),
@@ -35,6 +38,7 @@ pub enum Error {
 pub enum Format {
     Png,
     Jpeg,
+    Webp,
 }
 
 impl Format {
@@ -43,19 +47,26 @@ impl Format {
             Some(Self::Png)
         } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
             Some(Self::Jpeg)
+        } else if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+            Some(Self::Webp)
         } else {
             None
         }
     }
 }
 
+/// The image's XMP packet, if any.
+pub fn xmp_packet(bytes: &[u8]) -> Result<Option<String>, Error> {
+    match Format::detect(bytes).ok_or(Error::Unsupported)? {
+        Format::Png => png::xmp(bytes),
+        Format::Jpeg => jpeg::xmp(bytes),
+        Format::Webp => webp::xmp(bytes),
+    }
+}
+
 /// The description stored in an image, if any.
 pub fn read_description(bytes: &[u8]) -> Result<Option<String>, Error> {
-    let packet = match Format::detect(bytes).ok_or(Error::Unsupported)? {
-        Format::Png => png::xmp(bytes)?,
-        Format::Jpeg => jpeg::xmp(bytes)?,
-    };
-    Ok(packet.as_deref().and_then(xmp::description))
+    Ok(xmp_packet(bytes)?.as_deref().and_then(xmp::description))
 }
 
 /// The image with its description set to `text`; other XMP fields are kept.
@@ -68,6 +79,10 @@ pub fn with_description(bytes: &[u8], text: &str) -> Result<Vec<u8>, Error> {
         Format::Jpeg => {
             let packet = xmp::set_description(jpeg::xmp(bytes)?.as_deref(), text);
             jpeg::with_xmp(bytes, &packet)
+        }
+        Format::Webp => {
+            let packet = xmp::set_description(webp::xmp(bytes)?.as_deref(), text);
+            webp::with_metadata(bytes, None, &packet)
         }
     }
 }

@@ -115,3 +115,37 @@ fn itxt_chunk(packet: &str) -> Vec<u8> {
     out.extend_from_slice(&crc32(&[b"iTXt", &data]).to_be_bytes());
     out
 }
+
+/// `bytes` with EXIF (`eXIf`, raw TIFF; `None` keeps the current one) and XMP
+/// replaced, both placed right after `IHDR`.
+pub fn with_metadata(bytes: &[u8], tiff: Option<&[u8]>, packet: &str) -> Result<Vec<u8>, Error> {
+    let (chunks, tail) = chunks(bytes)?;
+    if chunks.first().is_none_or(|c| c.kind != b"IHDR") {
+        return Err(Error::Malformed("PNG without IHDR first"));
+    }
+    let mut out = Vec::with_capacity(bytes.len() + packet.len() + 1024);
+    out.extend_from_slice(&SIGNATURE);
+    for (i, chunk) in chunks.iter().enumerate() {
+        if chunk.is_xmp() || (tiff.is_some() && chunk.kind == b"eXIf") {
+            continue;
+        }
+        out.extend_from_slice(chunk.raw);
+        if i == 0 {
+            if let Some(t) = tiff {
+                out.extend_from_slice(&raw_chunk(b"eXIf", t));
+            }
+            out.extend_from_slice(&itxt_chunk(packet));
+        }
+    }
+    out.extend_from_slice(tail);
+    Ok(out)
+}
+
+fn raw_chunk(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(data.len() + 12);
+    out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+    out.extend_from_slice(kind);
+    out.extend_from_slice(data);
+    out.extend_from_slice(&crc32(&[kind, data]).to_be_bytes());
+    out
+}
