@@ -1,0 +1,5 @@
+[bindings.kotlin]
+package_name = "io.github.hipotures.subdicta.ffi"
+cdylib_name = "subdicta_uniffi"
+# Android-aware object cleaner (minSdk 30).
+android = true

@@ -1,0 +1,111 @@
+//! Subdicta core: a screenshot's description kept in the image file itself,
+//! as XMP `dc:description` (PNG `iTXt`, JPEG `APP1`).
+//!
+//! Byte-level only, no image decoding: pixels and every other chunk/segment
+//! are copied verbatim.
+
+mod crc;
+pub mod jpeg;
+pub mod png;
+pub mod xmp;
+
+#[cfg(test)]
+mod tests;
+
+use std::io::Write;
+use std::path::Path;
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("unsupported file format (PNG or JPEG expected)")]
+    Unsupported,
+    #[error("malformed file: {0}")]
+    Malformed(&'static str),
+    #[error("description too long for a JPEG XMP segment")]
+    TooLarge,
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Format {
+    Png,
+    Jpeg,
+}
+
+impl Format {
+    pub fn detect(bytes: &[u8]) -> Option<Self> {
+        if bytes.starts_with(&png::SIGNATURE) {
+            Some(Self::Png)
+        } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+            Some(Self::Jpeg)
+        } else {
+            None
+        }
+    }
+}
+
+/// The description stored in an image, if any.
+pub fn read_description(bytes: &[u8]) -> Result<Option<String>, Error> {
+    let packet = match Format::detect(bytes).ok_or(Error::Unsupported)? {
+        Format::Png => png::xmp(bytes)?,
+        Format::Jpeg => jpeg::xmp(bytes)?,
+    };
+    Ok(packet.as_deref().and_then(xmp::description))
+}
+
+/// The image with its description set to `text`; other XMP fields are kept.
+pub fn with_description(bytes: &[u8], text: &str) -> Result<Vec<u8>, Error> {
+    match Format::detect(bytes).ok_or(Error::Unsupported)? {
+        Format::Png => {
+            let packet = xmp::set_description(png::xmp(bytes)?.as_deref(), text);
+            png::with_xmp(bytes, &packet)
+        }
+        Format::Jpeg => {
+            let packet = xmp::set_description(jpeg::xmp(bytes)?.as_deref(), text);
+            jpeg::with_xmp(bytes, &packet)
+        }
+    }
+}
+
+pub fn read_description_file(path: &Path) -> Result<Option<String>, Error> {
+    read_description(&std::fs::read(path)?)
+}
+
+/// Sets the description of the image at `path`, in place (same inode, so the
+/// MediaStore row and the file's identity stay; the mtime moves forward).
+///
+/// The new bytes are checked to read back before the file is touched; if the
+/// write fails part-way, the original bytes are put back.
+pub fn write_description_file(path: &Path, text: &str) -> Result<(), Error> {
+    let old = std::fs::read(path)?;
+    let new = with_description(&old, text)?;
+    if read_description(&new)?.as_deref() != Some(xmp::clean(text).as_str()) {
+        return Err(Error::Malformed("description did not read back"));
+    }
+    if let Err(e) = overwrite(path, &new) {
+        let _ = overwrite(path, &old);
+        return Err(e.into());
+    }
+    Ok(())
+}
+
+fn overwrite(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .truncate(true)
+        .open(path)?;
+    f.write_all(bytes)?;
+    f.sync_all()
+}
+
+/// True for a screenshot this app can describe: a PNG/JPEG in a
+/// `Screenshots` folder or named `Screenshot…`, not hidden, not app-private.
+pub fn is_screenshot(path: &str) -> bool {
+    let lower = path.to_lowercase();
+    let name = lower.rsplit('/').next().unwrap_or(&lower);
+    !name.starts_with('.')
+        && !lower.contains("/android/data/")
+        && [".png", ".jpg", ".jpeg"].iter().any(|e| name.ends_with(e))
+        && lower.contains("screenshot")
+}
