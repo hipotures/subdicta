@@ -181,7 +181,14 @@ class DictateActivity : ComponentActivity() {
                         }
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(TmDimens.space2), verticalAlignment = Alignment.CenterVertically) {
-                        SharpButton(if (dictation.listening) "Stop" else "Mic", dictation::toggle)
+                        SharpButton(
+                            when {
+                                dictation.listening -> "Pause"
+                                dictation.text.text.isBlank() -> "Mic"
+                                else -> "Resume"
+                            },
+                            dictation::toggle,
+                        )
                         Spacer(Modifier.weight(1f))
                         if (cap != null) SharpButton("Skip", ::skip) else SharpButton("Cancel", ::cancel)
                         SharpButton("Save", { save() }, primary = true)

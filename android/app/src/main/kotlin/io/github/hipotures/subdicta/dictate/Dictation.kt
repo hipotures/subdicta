@@ -3,6 +3,8 @@ package io.github.hipotures.subdicta.dictate
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -16,8 +18,10 @@ import io.github.hipotures.subdicta.SubdictaApp.Companion.TAG
 
 /**
  * Live dictation into [text]: Android's SpeechRecognizer with partial
- * results, in [language]. Typing by hand stops it, so it never overwrites an
- * edit. Main thread only.
+ * results, in [language]. The recognizer ends an utterance at every pause, so
+ * while [listening] it is restarted at once and the next words are appended.
+ * It never ends by itself: only Pause, Save or typing by hand stop it.
+ * Main thread only.
  */
 class Dictation(private val context: Context, languages: List<String>) {
     val languages = languages.ifEmpty { listOf("pl-PL") }
@@ -49,27 +53,34 @@ class Dictation(private val context: Context, languages: List<String>) {
         if (listening) start() else status = "Language: $language"
     }
 
-    fun toggle() = if (listening) stop("Stopped.") else start()
+    /** Pause / resume; what was said so far stays. */
+    fun toggle() = if (listening) stop("Paused — Resume to go on.") else start()
 
     fun start() {
         if (!SpeechRecognizer.isRecognitionAvailable(context)) {
             status = "Speech recognition unavailable — type instead."
             return
         }
-        committed = text.text
         recognizer?.destroy()
-        recognizer = SpeechRecognizer.createSpeechRecognizer(context).apply {
-            setRecognitionListener(listener)
-            startListening(
-                Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE, language)
-                    .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                    .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName),
-            )
-        }
+        recognizer = SpeechRecognizer.createSpeechRecognizer(context).apply { setRecognitionListener(listener) }
         listening = true
         status = "Starting the microphone…"
+        listen()
+    }
+
+    /** One utterance; called again after each one while [listening]. */
+    private fun listen() {
+        committed = text.text
+        recognizer?.startListening(
+            Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE, language)
+                .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
+                // Hints only; many recognizers ignore them, hence the restarts.
+                .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 4_000L)
+                .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 3_000L),
+        )
     }
 
     fun stop(message: String) {
@@ -80,6 +91,7 @@ class Dictation(private val context: Context, languages: List<String>) {
 
     fun destroy() {
         listening = false
+        main.removeCallbacksAndMessages(null)
         recognizer?.destroy()
         recognizer = null
     }
@@ -97,9 +109,7 @@ class Dictation(private val context: Context, languages: List<String>) {
         override fun onRmsChanged(rmsdB: Float) = Unit
         override fun onBufferReceived(buffer: ByteArray?) = Unit
 
-        override fun onEndOfSpeech() {
-            status = "Processing…"
-        }
+        override fun onEndOfSpeech() = Unit
 
         override fun onPartialResults(partialResults: Bundle?) {
             if (listening) best(partialResults)?.let { show(join(committed, it)) }
@@ -111,17 +121,19 @@ class Dictation(private val context: Context, languages: List<String>) {
                 show(join(committed, it))
                 usedLanguage = language
             }
-            committed = text.text
-            listening = false
-            status = "Done — Save, or Mic to add more."
+            again()
         }
 
         override fun onError(error: Int) {
-            Log.w(TAG, "speech recognizer error $error")
             if (!listening) return
+            when (error) {
+                // A pause with nothing said, or the service still busy: keep listening.
+                SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> return again()
+                SpeechRecognizer.ERROR_RECOGNIZER_BUSY, SpeechRecognizer.ERROR_CLIENT -> return again(RETRY_MS)
+            }
+            Log.w(TAG, "speech recognizer error $error")
             listening = false
             status = when (error) {
-                SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Heard nothing — Mic to try again."
                 SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "No microphone permission."
                 SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE ->
                     "Language $language not available for speech recognition."
@@ -132,9 +144,21 @@ class Dictation(private val context: Context, languages: List<String>) {
         override fun onEvent(eventType: Int, params: Bundle?) = Unit
     }
 
+    /** The next utterance. */
+    private fun again(delayMs: Long = 0) {
+        status = "Listening… ($language)"
+        if (delayMs == 0L) listen() else main.postDelayed({ if (listening) listen() }, delayMs)
+    }
+
     private fun best(bundle: Bundle?): String? =
         bundle?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.takeIf { it.isNotBlank() }
 
     private fun join(before: String, spoken: String): String =
         if (before.isBlank()) spoken else before.trimEnd() + " " + spoken
+
+    private val main = Handler(Looper.getMainLooper())
+
+    private companion object {
+        const val RETRY_MS = 300L
+    }
 }
