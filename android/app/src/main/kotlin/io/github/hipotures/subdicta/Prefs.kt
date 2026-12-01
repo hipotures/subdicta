@@ -56,6 +56,11 @@ class Prefs(context: Context) {
         get() = sp.getBoolean(KEY_LOCATION, true)
         set(v) = sp.edit { putBoolean(KEY_LOCATION, v) }
 
+    /** Speech recognition on the phone (offline, punctuation) instead of Google's online service. */
+    var onDeviceSpeech: Boolean
+        get() = sp.getBoolean(KEY_ON_DEVICE_SPEECH, false)
+        set(v) = sp.edit { putBoolean(KEY_ON_DEVICE_SPEECH, v) }
+
     /** Dictation languages (BCP 47), the first is the default. */
     var languages: List<String>
         get() = sp.getString(KEY_LANGUAGES, "pl-PL, en-US").orEmpty()
@@ -107,6 +112,7 @@ class Prefs(context: Context) {
         const val KEY_CROP = "crop"
         const val KEY_OCR = "ocr"
         const val KEY_LOCATION = "location"
+        const val KEY_ON_DEVICE_SPEECH = "on_device_speech"
         const val KEY_LANGUAGES = "languages"
         const val KEY_BAR = "bar_actions"
         const val KEY_THEME = "theme"

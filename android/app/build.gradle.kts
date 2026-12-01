@@ -20,7 +20,9 @@ fun git(vararg args: String): String = providers.exec {
 }.standardOutput.asText.get().trim()
 
 val commitCount: Int = git("rev-list", "--count", "HEAD").toIntOrNull() ?: 1
-val commitHash: String = git("rev-parse", "--short=7", "HEAD").ifEmpty { "unknown" }
+val commitHash: String = git("rev-parse", "--short=7", "HEAD").ifEmpty { "unknown" } +
+    // Built from uncommitted changes: the hash alone would claim a commit it is not.
+    (if (git("status", "--porcelain", "--untracked-files=no").isNotEmpty()) "-dirty" else "")
 val baseVersion: String = Regex("""(?m)^version\s*=\s*"(\d+)\.(\d+)\.""")
     .find(repoRoot.resolve("Cargo.toml").readText())
     ?.let { "${it.groupValues[1]}.${it.groupValues[2]}" }

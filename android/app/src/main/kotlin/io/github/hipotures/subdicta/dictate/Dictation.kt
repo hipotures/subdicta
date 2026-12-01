@@ -23,7 +23,7 @@ import io.github.hipotures.subdicta.SubdictaApp.Companion.TAG
  * It never ends by itself: only Pause, Save or typing by hand stop it.
  * Main thread only.
  */
-class Dictation(private val context: Context, languages: List<String>) {
+class Dictation(private val context: Context, languages: List<String>, private val onDevice: Boolean) {
     val languages = languages.ifEmpty { listOf("pl-PL") }
     var language by mutableStateOf(this.languages.first())
         private set
@@ -62,11 +62,16 @@ class Dictation(private val context: Context, languages: List<String>) {
             return
         }
         recognizer?.destroy()
-        recognizer = SpeechRecognizer.createSpeechRecognizer(context).apply { setRecognitionListener(listener) }
+        recognizer = create().apply { setRecognitionListener(listener) }
         listening = true
         status = "Starting the microphone…"
         listen()
     }
+
+    /** On-device (offline, punctuates) if chosen and present, else the default service. */
+    private fun create(): SpeechRecognizer =
+        if (onDevice && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+        else SpeechRecognizer.createSpeechRecognizer(context)
 
     /** One utterance; called again after each one while [listening]. */
     private fun listen() {
@@ -138,7 +143,8 @@ class Dictation(private val context: Context, languages: List<String>) {
             status = when (error) {
                 SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "No microphone permission."
                 SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE ->
-                    "Language $language not available for speech recognition."
+                    if (onDevice) "No $language pack on the phone — download it in Subdicta's settings."
+                    else "Language $language not available for speech recognition."
                 else -> "Recognition error ($error)."
             }
         }

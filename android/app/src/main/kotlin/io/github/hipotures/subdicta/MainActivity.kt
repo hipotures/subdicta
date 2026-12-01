@@ -5,6 +5,12 @@ import android.content.ComponentName
 import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.Bundle
+import android.content.Intent
+import android.speech.RecognitionSupport
+import android.speech.RecognitionSupportCallback
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -200,6 +206,28 @@ private fun Screen(theme: ThemeChoice, onTheme: (ThemeChoice) -> Unit) {
             }
             SwitchRow("Recognise text (OCR)", ocr, { ocr = it; prefs.ocr = it }, "On the phone, offline; saved as subdicta:OcrText")
             SwitchRow("Location", location, { location = it; prefs.location = it }, "GPS coordinates in EXIF")
+            var onDevice by remember { mutableStateOf(prefs.onDeviceSpeech) }
+            SwitchRow(
+                "Speech recognition on the phone",
+                onDevice,
+                { onDevice = it; prefs.onDeviceSpeech = it },
+                "Offline, with punctuation; needs the language packs below",
+            )
+            if (onDevice) {
+                SharpButton("Download language packs", {
+                    for (l in prefs.languages) {
+                        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, l)
+                        val r = SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+                        r.triggerModelDownload(intent)
+                        r.destroy()
+                    }
+                    Toast.makeText(context, "Download requested: ${prefs.languages.joinToString()}", Toast.LENGTH_SHORT).show()
+                    tick++
+                })
+                SpeechPacks(tick, prefs.languages)
+            }
             var languages by remember { mutableStateOf(prefs.languages.joinToString(", ")) }
             OutlinedTextField(
                 value = languages,
@@ -245,6 +273,41 @@ private fun Screen(theme: ThemeChoice, onTheme: (ThemeChoice) -> Unit) {
         val version = remember { runCatching { coreVersion() }.getOrElse { "error: ${it.message}" } }
         Text("Subdicta ${BuildConfig.VERSION_NAME} · Rust core $version", style = Tm.text.eyebrow, color = c.text2)
     }
+}
+
+/** Which dictation languages the on-device recognizer has installed. */
+@Composable
+private fun SpeechPacks(tick: Int, languages: List<String>) {
+    val context = LocalContext.current
+    var line by remember { mutableStateOf("Checking language packs…") }
+    LaunchedEffect(tick, languages) {
+        val r = SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+        r.checkRecognitionSupport(
+            Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM),
+            context.mainExecutor,
+            object : RecognitionSupportCallback {
+                override fun onSupportResult(s: RecognitionSupport) {
+                    line = languages.joinToString(" · ") { l ->
+                        val state = when {
+                            s.installedOnDeviceLanguages.any { it.equals(l, true) } -> "ready"
+                            s.pendingOnDeviceLanguages.any { it.equals(l, true) } -> "downloading"
+                            s.supportedOnDeviceLanguages.any { it.equals(l, true) } -> "not downloaded"
+                            else -> "not available"
+                        }
+                        "$l: $state"
+                    }
+                    r.destroy()
+                }
+
+                override fun onError(error: Int) {
+                    line = "Could not check the language packs ($error)."
+                    r.destroy()
+                }
+            },
+        )
+    }
+    Text(line, style = MaterialTheme.typography.bodySmall, color = Tm.colors.text2)
 }
 
 /** The last screenshots with what Subdicta knows about each. */

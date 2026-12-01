@@ -92,7 +92,7 @@ class DictateActivity : ComponentActivity() {
         if (capture == null && path == null) return finish()
         Log.i(TAG, "dictation opened for ${capture?.id ?: path}")
         val prefs = subdicta.prefs
-        dictation = Dictation(this, prefs.languages)
+        dictation = Dictation(this, prefs.languages, prefs.onDeviceSpeech)
         enableEdgeToEdge()
         setContent { SubdictaTheme(prefs.theme) { Sheet() } }
         if (Perms.runtime(this, Manifest.permission.RECORD_AUDIO)) dictation.start()
