@@ -1,9 +1,7 @@
 package io.github.hipotures.subdicta.capture
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.random.Random
 
@@ -17,13 +15,15 @@ class StitchTest {
      * The screen at [scroll]: 100-row app bar, 2000 rows of page, 150-row
      * bottom bar; with [fab], a button fixed over strips 6-7 of rows 1900-2050.
      */
-    private fun screen(scroll: Int, fab: Boolean = false): Stitch.Rows {
+    private fun screen(scroll: Int, fab: Boolean = false, veils: Boolean = false): Stitch.Rows {
         val hash = LongArray(2250 * strips)
         for (y in 0 until 2250) for (j in 0 until strips) {
             hash[y * strips + j] = when {
                 y < 100 -> 1_000_000L + y
                 y >= 2100 -> 2_000_000L + y
                 fab && y in 1900 until 2050 && j >= 6 -> 3_000_000L + y
+                // See-through bar at the top, a field with a fade at the bottom: the page shows through.
+                veils && (y in 100 until 340 || y in 1600 until 2100) -> page[scroll + y - 100][j] xor 0x5555L
                 else -> page[scroll + y - 100][j]
             }
         }
@@ -46,9 +46,16 @@ class StitchTest {
         assertEquals(1900 - 6, Stitch.boundary(a, b, 100, 2100, 700))
     }
 
-    @Test fun endOfPage() {
-        assertTrue(Stitch.same(screen(1000), screen(1000), 100, 2100))
-        assertFalse(Stitch.same(screen(1000), screen(990), 100, 2100))
+    @Test fun overlaysTopAndBottom() {
+        val a = screen(0, veils = true)
+        val b = screen(700, veils = true)
+        assertEquals(700, Stitch.offset(a, b, 100, 2100, 650))
+        assertEquals(1600 - 6, Stitch.boundary(a, b, 100, 2100, 700))
+        assertEquals(340 + 6, Stitch.clearTop(a, b, 100, 1600 - 6, 700))
+    }
+
+    @Test fun nothingMoved() {
+        assertEquals(0, Stitch.offset(screen(1000, fab = true), screen(1000, fab = true), 100, 2100, 700))
     }
 
     @Test fun unrelatedScreensDoNotMatch() {

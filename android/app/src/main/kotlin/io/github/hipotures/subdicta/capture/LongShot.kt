@@ -44,7 +44,8 @@ class LongShot(private val service: AccessibilityService, private val first: Cap
         val h = full.height
         // Match only inside the app window: the status bar's clock may change.
         val app = first.crops[CropMode.APP_WINDOW] ?: Rect(0, 0, w, h)
-        val swipe = app.height() / 2
+        // A third of the window: enough overlap even with bars and fields over the content.
+        val swipe = app.height() / 3
 
         var prev = full
         var prevRows = rows(full)
@@ -52,6 +53,8 @@ class LongShot(private val service: AccessibilityService, private val first: Cap
         var bottom = app.bottom
         /** Rows above it come from every screen; below it only from the last. */
         var cut = bottom
+        /** New rows are taken from below it (under a see-through top bar). */
+        var clear = top
         val offsets = mutableListOf<Int>()
         val pieces = mutableListOf<Bitmap>()
         var height = h
@@ -65,15 +68,18 @@ class LongShot(private val service: AccessibilityService, private val first: Cap
                 bottom = minOf(bottom, h - Stitch.fixedBottom(prevRows, curRows, h / 3))
                 if (bottom - top < MIN_CONTENT) { stop = Stop.STILL; break }
             }
-            if (Stitch.same(prevRows, curRows, top, bottom)) { stop = if (offsets.isEmpty()) Stop.STILL else Stop.END; break }
             val d = Stitch.offset(prevRows, curRows, top, bottom, swipe)
             if (d == null) {
                 stop = Stop.MISMATCH
                 keep(prev, cur)
                 break
             }
-            if (offsets.isEmpty()) cut = Stitch.boundary(prevRows, curRows, top, bottom, d)
-            if (d > cut - top) { stop = Stop.MISMATCH; break }
+            if (d == 0) { stop = if (offsets.isEmpty()) Stop.STILL else Stop.END; break }
+            if (offsets.isEmpty()) {
+                cut = Stitch.boundary(prevRows, curRows, top, bottom, d)
+                clear = Stitch.clearTop(prevRows, curRows, top, cut, d)
+            }
+            if (cut - d < clear) { stop = Stop.MISMATCH; keep(prev, cur); break }
             if (height + d > MAX_HEIGHT) { stop = Stop.LIMIT; break }
             offsets += d
             height += d
@@ -82,7 +88,7 @@ class LongShot(private val service: AccessibilityService, private val first: Cap
             prev = cur
             prevRows = curRows
         }
-        Log.i(TAG, "long shot: ${offsets.size + 1} screens, offsets $offsets, content $top..$bottom, cut $cut, stop: $stop")
+        Log.i(TAG, "long shot: ${offsets.size + 1} screens, offsets $offsets, content $top..$bottom, new rows $clear..$cut, stop: $stop")
         if (offsets.isEmpty()) return first
 
         val out = Bitmap.createBitmap(w, height, Bitmap.Config.ARGB_8888)
@@ -203,7 +209,7 @@ class LongShot(private val service: AccessibilityService, private val first: Cap
 
     companion object {
         /** Screens at most, and the height a WebP can hold. */
-        const val MAX_FRAMES = 12
+        const val MAX_FRAMES = 20
         const val MAX_HEIGHT = 16_383
         private const val STRIPS = 8
         private const val MIN_CONTENT = 300
