@@ -8,8 +8,10 @@ import android.graphics.Path
 import android.graphics.Rect
 import android.util.Log
 import android.view.Display
+import io.github.hipotures.subdicta.BuildConfig
 import io.github.hipotures.subdicta.CropMode
 import io.github.hipotures.subdicta.SubdictaApp.Companion.TAG
+import java.io.File
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 
@@ -23,6 +25,19 @@ import java.util.concurrent.TimeUnit
  * does not fling on. Runs on its own thread; the service's callbacks on main.
  */
 class LongShot(private val service: AccessibilityService, private val first: Capture) {
+    /** Why scrolling stopped, for the user. */
+    var stop = Stop.LIMIT
+        private set
+
+    enum class Stop(val message: String) {
+        LIMIT("Long screenshot: the length limit was reached"),
+        END("end of page"),
+        STILL("Long screenshot: the screen did not move"),
+        MISMATCH("Long screenshot: the next screen did not fit onto the previous one"),
+        GESTURE("Long screenshot: the swipe was refused"),
+        SCREENSHOT("Long screenshot: a screenshot failed"),
+    }
+
     fun run(): Capture {
         val full = first.full
         val w = full.width
@@ -35,44 +50,51 @@ class LongShot(private val service: AccessibilityService, private val first: Cap
         var prevRows = rows(full)
         var top = app.top
         var bottom = app.bottom
+        /** Rows above it come from every screen; below it only from the last. */
+        var cut = bottom
         val offsets = mutableListOf<Int>()
         val pieces = mutableListOf<Bitmap>()
         var height = h
-        var why = "limit"
         while (offsets.size < MAX_FRAMES - 1) {
-            if (!swipe(app, swipe)) { why = "gesture failed"; break }
+            if (!swipe(app, swipe)) { stop = Stop.GESTURE; break }
             Thread.sleep(SETTLE_MS)
-            val cur = screenshot() ?: run { why = "screenshot failed"; null } ?: break
+            val cur = screenshot() ?: run { stop = Stop.SCREENSHOT; null } ?: break
             val curRows = rows(cur)
             if (offsets.isEmpty()) {
                 top = maxOf(top, Stitch.fixedTop(prevRows, curRows, h / 3))
                 bottom = minOf(bottom, h - Stitch.fixedBottom(prevRows, curRows, h / 3))
-                if (bottom - top < MIN_CONTENT) { why = "nothing scrolls"; break }
+                if (bottom - top < MIN_CONTENT) { stop = Stop.STILL; break }
             }
-            if (Stitch.same(prevRows, curRows, top, bottom)) { why = "end of page"; break }
+            if (Stitch.same(prevRows, curRows, top, bottom)) { stop = if (offsets.isEmpty()) Stop.STILL else Stop.END; break }
             val d = Stitch.offset(prevRows, curRows, top, bottom, swipe)
-            if (d == null) { why = "screens do not match"; break }
-            if (height + d > MAX_HEIGHT) { why = "too tall"; break }
+            if (d == null) {
+                stop = Stop.MISMATCH
+                keep(prev, cur)
+                break
+            }
+            if (offsets.isEmpty()) cut = Stitch.boundary(prevRows, curRows, top, bottom, d)
+            if (d > cut - top) { stop = Stop.MISMATCH; break }
+            if (height + d > MAX_HEIGHT) { stop = Stop.LIMIT; break }
             offsets += d
             height += d
-            pieces += Bitmap.createBitmap(cur, 0, bottom - d, w, d)
+            pieces += Bitmap.createBitmap(cur, 0, cut - d, w, d)
             if (prev !== full) prev.recycle()
             prev = cur
             prevRows = curRows
         }
-        Log.i(TAG, "long shot: ${offsets.size + 1} screens, offsets $offsets, content $top..$bottom, stop: $why")
+        Log.i(TAG, "long shot: ${offsets.size + 1} screens, offsets $offsets, content $top..$bottom, cut $cut, stop: $stop")
         if (offsets.isEmpty()) return first
 
         val out = Bitmap.createBitmap(w, height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(out)
-        canvas.drawBitmap(full, Rect(0, 0, w, bottom), Rect(0, 0, w, bottom), null)
-        var y = bottom
+        canvas.drawBitmap(full, Rect(0, 0, w, cut), Rect(0, 0, w, cut), null)
+        var y = cut
         for (p in pieces) {
             canvas.drawBitmap(p, 0f, y.toFloat(), null)
             y += p.height
             p.recycle()
         }
-        canvas.drawBitmap(prev, Rect(0, bottom, w, h), Rect(0, y, w, y + h - bottom), null)
+        canvas.drawBitmap(prev, Rect(0, cut, w, h), Rect(0, y, w, y + h - cut), null)
         if (prev !== full) prev.recycle()
 
         val extra = height - h
@@ -82,7 +104,7 @@ class LongShot(private val service: AccessibilityService, private val first: Cap
             at = first.at,
             sourceApp = first.sourceApp,
             sourceAppLabel = first.sourceAppLabel,
-            crops = first.crops.mapValues { (_, r) -> Rect(r.left, r.top, r.right, r.bottom + if (r.bottom >= bottom) extra else 0) },
+            crops = first.crops.mapValues { (_, r) -> Rect(r.left, r.top, r.right, r.bottom + if (r.bottom >= cut) extra else 0) },
             crop = first.crop,
             format = first.format,
             quality = first.quality,
@@ -91,28 +113,43 @@ class LongShot(private val service: AccessibilityService, private val first: Cap
         ).also { it.draft = first.draft }
     }
 
-    /** Row fingerprints, ignoring the side edges (scroll bars come and go). */
+    /** Row fingerprints in strips, ignoring the side edges (scroll bars come and go). */
     private fun rows(b: Bitmap): Stitch.Rows {
         val w = b.width
         val from = w * 3 / 100
         val to = w - w * 5 / 100
+        val step = (to - from) / STRIPS
         val line = IntArray(w)
-        val hash = LongArray(b.height)
-        val flat = BooleanArray(b.height)
+        val hash = LongArray(b.height * STRIPS)
+        val flat = BooleanArray(b.height * STRIPS)
         for (y in 0 until b.height) {
             b.getPixels(line, 0, w, 0, y, w, 1)
-            var hsh = -0x340d631b7bdddcdbL
-            var same = true
-            val p0 = line[from]
-            for (x in from until to) {
-                val p = line[x]
-                hsh = (hsh xor p.toLong()) * 0x100000001b3L
-                if (p != p0) same = false
+            for (j in 0 until STRIPS) {
+                val x0 = from + j * step
+                var hsh = -0x340d631b7bdddcdbL
+                var same = true
+                val p0 = line[x0]
+                for (x in x0 until x0 + step) {
+                    val p = line[x]
+                    hsh = (hsh xor p.toLong()) * 0x100000001b3L
+                    if (p != p0) same = false
+                }
+                hash[y * STRIPS + j] = hsh
+                flat[y * STRIPS + j] = same
             }
-            hash[y] = hsh
-            flat[y] = same
         }
-        return Stitch.Rows(hash, flat)
+        return Stitch.Rows(STRIPS, hash, flat)
+    }
+
+    /** The two screens that did not fit, for looking into it (debug builds keep the last pair). */
+    private fun keep(a: Bitmap, b: Bitmap) {
+        if (!BuildConfig.DEBUG) return
+        runCatching {
+            val dir = File(service.cacheDir, "longshot").apply { mkdirs() }
+            for ((name, bmp) in listOf("a.png" to a, "b.png" to b)) {
+                File(dir, name).outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            }
+        }
     }
 
     /** Swipe up by [distance] in the middle of [area], then hold still and lift. */
@@ -168,6 +205,7 @@ class LongShot(private val service: AccessibilityService, private val first: Cap
         /** Screens at most, and the height a WebP can hold. */
         const val MAX_FRAMES = 12
         const val MAX_HEIGHT = 16_383
+        private const val STRIPS = 8
         private const val MIN_CONTENT = 300
         private const val SWIPE_MS = 700L
         private const val HOLD_MS = 250L

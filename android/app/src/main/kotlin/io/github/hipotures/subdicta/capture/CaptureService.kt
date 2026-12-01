@@ -149,14 +149,15 @@ class CaptureService : AccessibilityService() {
         val first = Capture.get(id) ?: return
         Thread({
             Thread.sleep(SHEET_GONE_MS)
-            val long = runCatching { LongShot(this, first).run() }
+            val shot = LongShot(this, first)
+            val long = runCatching { shot.run() }
                 .onFailure { Log.e(TAG, "long shot", it) }.getOrDefault(first)
             if (long !== first) {
                 if (subdicta.prefs.ocr) long.ocr = Ocr.recognizeTall(long.cropped(), first.full.height)
                 Capture.put(long)
             }
             main.post {
-                if (long === first) toast("Could not scroll this screen")
+                if (long === first) toast(shot.stop.message)
                 DictateActivity.startCapture(this, id)
             }
         }, "long-shot").start()
