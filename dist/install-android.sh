@@ -37,23 +37,11 @@ gradle=(./gradlew --no-daemon --no-configuration-cache)
 [ "$rust" = 0 ] && gradle+=(-x cargoAndroid)
 task=":app:assemble${variant^}"
 (cd android && "${gradle[@]}" "$task")
-# An update makes Android drop the screenshot service from the accessibility
-# shortcuts (nav-bar button, Samsung side key + volume up) and sometimes from
-# the enabled services: remember them and put them back.
-a11y_keys=(enabled_accessibility_services accessibility_button_targets accessibility_direct_access_target_service)
-declare -A a11y
-for k in "${a11y_keys[@]}"; do a11y[$k]="$("${adb[@]}" shell settings get secure "$k" | tr -d '\r')"; done
 "${adb[@]}" install -r "android/app/build/outputs/apk/$variant/app-$variant.apk"
 echo "Installed $variant on $target."
-for k in "${a11y_keys[@]}"; do
-    v="${a11y[$k]}"
-    [[ "$v" == *"$PKG/"* ]] || continue
-    now="$("${adb[@]}" shell settings get secure "$k" | tr -d '\r')"
-    if [ "$now" != "$v" ]; then
-        "${adb[@]}" shell settings put secure "$k" "'$v'"
-        echo "Restored $k."
-    fi
-done
+# The app writes its accessibility shortcuts back after an update (they are
+# dropped then); that needs this permission, which only adb can grant.
+"${adb[@]}" shell pm grant "$PKG" android.permission.WRITE_SECURE_SETTINGS
 
 if [ "$grant" = 1 ]; then
     "${adb[@]}" shell pm grant "$PKG" android.permission.RECORD_AUDIO

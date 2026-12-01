@@ -51,6 +51,10 @@ class CaptureService : AccessibilityService() {
         instance = this
         accessibilityButtonController.registerAccessibilityButtonCallback(buttonCallback)
         Log.i(TAG, "capture service connected")
+        // An update has just dropped the shortcuts: put back the chosen ones.
+        // (Again a little later, in case the system clears them after binding.)
+        Shortcuts.apply(this)
+        main.postDelayed({ Shortcuts.apply(this) }, 3_000)
     }
 
     override fun onUnbind(intent: android.content.Intent?): Boolean {

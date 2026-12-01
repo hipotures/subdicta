@@ -4,6 +4,11 @@
 
     <!-- Live dictation (SpeechRecognizer) in DictateActivity. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Writes the chosen capture shortcuts back after an update. Granted
+         only over adb (dist/install-android.sh does it). -->
+    <uses-permission
+        android:name="android.permission.WRITE_SECURE_SETTINGS"
+        tools:ignore="ProtectedPermissions" />
     <!-- Location of a capture (EXIF GPS), if the setting is on. -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />

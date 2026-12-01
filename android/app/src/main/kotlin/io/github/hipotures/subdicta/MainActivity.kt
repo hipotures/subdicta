@@ -48,6 +48,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import io.github.hipotures.subdicta.capture.CaptureTileService
+import io.github.hipotures.subdicta.capture.Shortcuts
 import io.github.hipotures.subdicta.ffi.coreVersion
 import io.github.hipotures.subdicta.ffi.readCapture
 import io.github.hipotures.subdicta.ffi.readDescription
@@ -103,6 +104,7 @@ private fun Screen(theme: ThemeChoice, onTheme: (ThemeChoice) -> Unit) {
     var tick by remember { mutableIntStateOf(0) }
     LifecycleResumeEffect(Unit) {
         tick++
+        Shortcuts.apply(context)
         if (prefs.listening) ScreenshotService.start(context)
         onPauseOrDispose {}
     }
@@ -125,13 +127,13 @@ private fun Screen(theme: ThemeChoice, onTheme: (ThemeChoice) -> Unit) {
     ) {
         Text("Subdicta", style = MaterialTheme.typography.titleLarge, color = c.text, modifier = Modifier.weight(1f))
         if (missing.isEmpty()) StatusPlate("Ready", PlateMark.COMPLETE, small = true)
-        else StatusPlate("Setup needed", PlateMark.ERROR, small = true)
+        else StatusPlate("Permissions missing", PlateMark.ERROR, small = true)
     }
     Column(
         Modifier.verticalScroll(rememberScrollState()).navigationBarsPadding().padding(TmDimens.regionPad),
         verticalArrangement = Arrangement.spacedBy(TmDimens.gapRegion),
     ) {
-        Panel(title = "Setup") {
+        Panel(title = "Permissions") {
             if (missing.isEmpty()) InfoLine("Everything needed is granted.")
             for (p in perms) {
                 Row(Modifier.fillMaxWidth().heightIn(min = TmDimens.rowComfortable), verticalAlignment = Alignment.CenterVertically) {
@@ -161,10 +163,26 @@ private fun Screen(theme: ThemeChoice, onTheme: (ThemeChoice) -> Unit) {
         }
 
         Panel(title = "Taking a screenshot") {
+            val write = remember(tick) { Shortcuts.canWrite(context) }
+            var button by remember(tick) { mutableStateOf(if (write) prefs.shortcutButton else Shortcuts.button(context)) }
+            var keys by remember(tick) { mutableStateOf(if (write) prefs.shortcutKeys else Shortcuts.keys(context)) }
+            val settings = { Perms.openSettings(context, Perms.Kind.CAPTURE) }
+            SwitchRow("Button in the navigation bar", button, { on ->
+                if (write) { button = on; prefs.shortcutButton = on; Shortcuts.apply(context) } else settings()
+            }, "The accessibility button next to Back")
+            SwitchRow("Side key + volume up", keys, { on ->
+                if (write) { keys = on; prefs.shortcutKeys = on; Shortcuts.apply(context) } else settings()
+            }, "Samsung's accessibility shortcut")
+            if (!write) {
+                Text(
+                    "To switch these here (and keep them after updates), grant once over adb: " +
+                        "pm grant ${context.packageName} android.permission.WRITE_SECURE_SETTINGS",
+                    style = MaterialTheme.typography.bodySmall, color = c.text2,
+                )
+            }
             Text(
-                "Press the accessibility button (set it in the screenshot service's shortcut settings) or the " +
-                    "Screenshot tile in Quick Settings. Power + volume still makes an ordinary system screenshot.",
-                style = MaterialTheme.typography.bodyMedium, color = c.text,
+                "Or the Screenshot tile in Quick Settings. Power + volume down still makes an ordinary system screenshot.",
+                style = MaterialTheme.typography.bodySmall, color = c.text2,
             )
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 SharpButton("Add the Quick Settings tile", {
