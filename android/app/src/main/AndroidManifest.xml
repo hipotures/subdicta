@@ -4,7 +4,14 @@
 
     <!-- Live dictation (SpeechRecognizer) in DictateActivity. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
-    <!-- The floating mic button over the current app. -->
+    <!-- Location of a capture (EXIF GPS), if the setting is on. -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <!-- The source app's name (label) for any app on screen. Private sideload. -->
+    <uses-permission
+        android:name="android.permission.QUERY_ALL_PACKAGES"
+        tools:ignore="QueryAllPackagesPermission" />
+    <!-- Legacy watcher: the floating mic button over the current app. -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- Private sideloaded APK: read MediaStore and rewrite screenshots by path
          without a per-file consent dialog. -->
@@ -43,16 +50,44 @@
             </intent-filter>
         </activity>
 
-        <!-- The dictation dialog: its own task (empty affinity), so finishing it
-             returns to the app the screenshot was taken in. -->
+        <!-- The dictation sheet: its own task (empty affinity), so finishing it
+             returns to the app the screenshot was taken in. Not recreated on
+             rotation: leaving it saves the capture. -->
         <activity
             android:name=".dictate.DictateActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode|density"
             android:exported="false"
             android:excludeFromRecents="true"
             android:noHistory="true"
             android:taskAffinity=""
             android:theme="@style/Theme.Subdicta.Dictate"
             android:windowSoftInputMode="stateHidden|adjustResize" />
+
+        <!-- Takes the screenshots (accessibility button / shortcut). -->
+        <service
+            android:name=".capture.CaptureService"
+            android:exported="true"
+            android:label="@string/capture_service_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/capture_service" />
+        </service>
+
+        <!-- Quick Settings tile: a screenshot of the app under the shade. -->
+        <service
+            android:name=".capture.CaptureTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_capture"
+            android:label="@string/tile_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
 
         <service
             android:name=".watch.ScreenshotService"

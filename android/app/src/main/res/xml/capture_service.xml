@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Subdicta's screenshot service: takes the screenshot itself
+     (canTakeScreenshot) and reads which windows are on screen
+     (canRetrieveWindowContent + interactive windows) to name the source app
+     and find the system bars. It does not read or change app content. -->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityEventTypes="typeWindowStateChanged"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:accessibilityFlags="flagRequestAccessibilityButton|flagRetrieveInteractiveWindows"
+    android:canRetrieveWindowContent="true"
+    android:canTakeScreenshot="true"
+    android:description="@string/capture_service_description"
+    android:notificationTimeout="0"
+    android:summary="@string/capture_service_summary" />

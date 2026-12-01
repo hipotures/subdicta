@@ -1,12 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.Subdicta" parent="android:Theme.Material.Light.NoActionBar" />
+    <!-- Colors come from The Mechanics in Compose; the window background is
+         its Light canvas, so nothing flashes before Compose draws. -->
+    <style name="Theme.Subdicta" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/canvas</item>
+    </style>
 
-    <style name="Theme.Subdicta.Dictate" parent="android:Theme.DeviceDefault.Light.Dialog.NoActionBar">
+    <!-- The dictation sheet: a transparent full-screen window; Compose draws
+         the scrim and the sheet at the bottom. -->
+    <style name="Theme.Subdicta.Dictate" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowIsTranslucent">true</item>
-        <item name="android:windowCloseOnTouchOutside">true</item>
-        <item name="android:backgroundDimAmount">0.25</item>
-        <item name="android:windowMinWidthMajor">92%</item>
-        <item name="android:windowMinWidthMinor">92%</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:windowAnimationStyle">@android:style/Animation.Translucent</item>
     </style>
 </resources>

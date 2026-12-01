@@ -1,6 +1,10 @@
 package io.github.hipotures.subdicta
 
+import io.github.hipotures.subdicta.ffi.CaptureFields
+import io.github.hipotures.subdicta.ffi.ExifFields
 import io.github.hipotures.subdicta.ffi.MetaException
+import io.github.hipotures.subdicta.ffi.embedCapture
+import io.github.hipotures.subdicta.ffi.readCapture
 import io.github.hipotures.subdicta.ffi.isScreenshot
 import io.github.hipotures.subdicta.ffi.readDescription
 import io.github.hipotures.subdicta.ffi.readPatch
@@ -71,4 +75,31 @@ class NativeBindingsTest {
         File(patch).delete()
         assertNull(readPatch(img.path))
     }
+
+    /** A capture as the app writes it: PNG/JPEG still decode, the summary reads back. */
+    private fun capture(format: String) {
+        val src = image(format)
+        val fields = CaptureFields(
+            dictation = text, dictationLanguage = "pl-PL", sourceApp = "com.example", sourceAppLabel = "Example",
+            ocrText = null, ocrEngine = null, capturedAt = "2026-12-01T12:00:00+01:00",
+            originalWidth = 32u, originalHeight = 20u, crop = "system-bars", cropRect = listOf(0u, 2u, 32u, 18u),
+            format = format, quality = null, version = "0.1.0+test",
+        )
+        val exif = ExifFields(
+            make = "samsung", model = "SM-S918B", software = "Subdicta 0.1.0+test",
+            dateTime = "2026:12:01 12:00:00", offset = "+01:00", width = 32u, height = 16u,
+            latitude = 52.2297, longitude = 21.0122, altitude = 100.0,
+        )
+        val out = Files.createTempFile("Screenshot_", ".$format").toFile().apply { deleteOnExit() }
+        out.writeBytes(embedCapture(src.readBytes(), fields, exif))
+        val summary = readCapture(out.path)
+        assertNotNull(summary)
+        assertEquals(text, summary!!.dictation)
+        assertEquals("Example", summary.sourceAppLabel)
+        assertEquals(32, ImageIO.read(out).width)
+    }
+
+    @Test fun capturePng() = capture("png")
+
+    @Test fun captureJpeg() = capture("jpg")
 }

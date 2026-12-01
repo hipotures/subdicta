@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The Mechanics canvas (Dark). -->
+    <color name="canvas">#26292C</color>
+</resources>

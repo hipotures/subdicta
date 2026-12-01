@@ -18,7 +18,7 @@ class SubdictaApp : Application() {
     /** File writes, one at a time, off the main thread. */
     val io: ExecutorService = Executors.newSingleThreadExecutor { Thread(it, "subdicta-io") }
 
-    private val main = Handler(Looper.getMainLooper())
+    val main = Handler(Looper.getMainLooper())
 
     override fun onCreate() {
         super.onCreate()

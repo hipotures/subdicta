@@ -1,33 +1,34 @@
 package io.github.hipotures.subdicta
 
+import android.app.StatusBarManager
+import android.content.ComponentName
+import android.graphics.drawable.Icon
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Card
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Button
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -36,166 +37,254 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.input.ImeAction
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import io.github.hipotures.subdicta.capture.CaptureTileService
 import io.github.hipotures.subdicta.ffi.coreVersion
+import io.github.hipotures.subdicta.ffi.readCapture
 import io.github.hipotures.subdicta.ffi.readDescription
 import io.github.hipotures.subdicta.ffi.readPatch
+import io.github.hipotures.subdicta.ui.CheckRow
+import io.github.hipotures.subdicta.ui.Group
+import io.github.hipotures.subdicta.ui.InfoLine
+import io.github.hipotures.subdicta.ui.Panel
+import io.github.hipotures.subdicta.ui.PlateMark
+import io.github.hipotures.subdicta.ui.RowDivider
+import io.github.hipotures.subdicta.ui.Segmented
+import io.github.hipotures.subdicta.ui.SharpButton
+import io.github.hipotures.subdicta.ui.StatusPlate
+import io.github.hipotures.subdicta.ui.SubdictaTheme
+import io.github.hipotures.subdicta.ui.SwitchRow
+import io.github.hipotures.subdicta.ui.tmFieldColors
 import io.github.hipotures.subdicta.watch.ScreenshotService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import themechanics.compose.Tm
+import themechanics.compose.TmDimens
 import java.io.File
 
-/** Setup and diagnostics only: permissions, the on/off switch, the last screenshots. */
+/** Setup and settings: permissions, how captures are made and saved, the last screenshots. */
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        val prefs = subdicta.prefs
         setContent {
-            MaterialTheme(colorScheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
-                Surface(Modifier.fillMaxSize()) { Panel() }
+            var theme by remember { mutableStateOf(prefs.theme) }
+            SubdictaTheme(theme) {
+                val c = Tm.colors
+                LaunchedEffect(c) {
+                    enableEdgeToEdge(
+                        statusBarStyle = if (c.isDark) SystemBarStyle.dark(c.chrome.toArgb())
+                        else SystemBarStyle.light(c.chrome.toArgb(), c.text.toArgb()),
+                    )
+                }
+                Column(Modifier.fillMaxSize().background(c.canvas)) {
+                    Screen(theme) { theme = it; prefs.theme = it }
+                }
             }
         }
     }
 }
 
-private val Ok = Color(0xFF2E7D32)
-private val Missing = Color(0xFFC62828)
-
 @Composable
-private fun Panel() {
+private fun Screen(theme: ThemeChoice, onTheme: (ThemeChoice) -> Unit) {
     val context = LocalContext.current
     val app = context.subdicta
+    val prefs = app.prefs
     // Bumped on resume (back from a settings screen) to re-read everything.
     var tick by remember { mutableIntStateOf(0) }
     LifecycleResumeEffect(Unit) {
         tick++
-        if (app.prefs.listening) ScreenshotService.start(context)
+        if (prefs.listening) ScreenshotService.start(context)
         onPauseOrDispose {}
     }
-    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
         // Denied for good: the system no longer shows the dialog; go to app settings.
-        if (!granted) context.startActivity(Perms.appDetails(context))
+        if (result.values.none { it }) context.startActivity(Perms.appDetails(context))
         tick++
     }
-    val perms = remember(tick) { Perms.all(context) }
-    var listening by remember { mutableStateOf(app.prefs.listening) }
+    var location by remember { mutableStateOf(prefs.location) }
+    var listening by remember { mutableStateOf(prefs.listening) }
+    val perms = remember(tick, location, listening) { Perms.all(context, prefs) }
+    val missing = perms.filter { it.required && !it.granted }
+    val c = Tm.colors
 
-    Column(
-        Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+    // Top bar (level 1 region).
+    Row(
+        Modifier.fillMaxWidth().background(c.chrome).statusBarsPadding().heightIn(min = TmDimens.topbarH)
+            .padding(horizontal = TmDimens.regionPad),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text("Subdicta", style = MaterialTheme.typography.headlineSmall)
-        Text(
-            "After a screenshot a mic button appears. The dictated description is saved as an XMP patch next to the screenshot; B-Ring applies it on the Ring and removes it.",
-            style = MaterialTheme.typography.bodySmall,
-        )
-
-        val missing = perms.filter { it.required && !it.granted }
-        Section("Permissions")
-        Text(
-            when {
-                missing.isNotEmpty() -> "${missing.size} required permission(s) missing — tap Grant."
-                perms.all { it.granted } -> "✓ All permissions granted. Nothing to do here."
-                else -> "✓ Required permissions granted."
-            },
-            color = if (missing.isEmpty()) Ok else Missing,
-            fontWeight = FontWeight.Bold,
-        )
-        for (p in perms) {
-            Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(p.label)
-                    if (!p.required) Text("recommended", style = MaterialTheme.typography.labelSmall)
+        Text("Subdicta", style = MaterialTheme.typography.titleLarge, color = c.text, modifier = Modifier.weight(1f))
+        if (missing.isEmpty()) StatusPlate("Ready", PlateMark.COMPLETE, small = true)
+        else StatusPlate("Setup needed", PlateMark.ERROR, small = true)
+    }
+    Column(
+        Modifier.verticalScroll(rememberScrollState()).navigationBarsPadding().padding(TmDimens.regionPad),
+        verticalArrangement = Arrangement.spacedBy(TmDimens.gapRegion),
+    ) {
+        Panel(title = "Setup") {
+            if (missing.isEmpty()) InfoLine("Everything needed is granted.")
+            for (p in perms) {
+                Row(Modifier.fillMaxWidth().heightIn(min = TmDimens.rowComfortable), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(p.label, style = MaterialTheme.typography.bodyLarge, color = c.text)
+                        Text(
+                            listOfNotNull(p.hint, if (!p.required) "optional" else null).joinToString(" · "),
+                            style = MaterialTheme.typography.bodySmall, color = c.text2,
+                        )
+                    }
+                    if (p.granted) {
+                        StatusPlate("Granted", PlateMark.COMPLETE, small = true)
+                    } else {
+                        SharpButton("Grant", {
+                            val runtime = Perms.runtimePermissions(p.kind)
+                            if (runtime != null) ask.launch(runtime) else Perms.openSettings(context, p.kind)
+                        }, primary = p.required)
+                    }
                 }
-                if (p.granted) {
-                    Text("✓ Granted", color = Ok, fontWeight = FontWeight.Bold)
-                } else {
-                    Text("Missing", color = Missing, fontWeight = FontWeight.Bold, modifier = Modifier.padding(end = 12.dp))
-                    Button(onClick = {
-                        val runtime = Perms.runtimePermission(p.kind)
-                        if (runtime != null) ask.launch(runtime) else Perms.openSettings(context, p.kind)
-                    }) { Text("Grant") }
+            }
+            if (perms.any { it.kind == Perms.Kind.CAPTURE && !it.granted }) {
+                Text(
+                    "If Android says the setting is restricted: App info → ⋮ → Allow restricted settings, then turn the service on.",
+                    style = MaterialTheme.typography.bodySmall, color = c.text2,
+                )
+            }
+        }
+
+        Panel(title = "Taking a screenshot") {
+            Text(
+                "Press the accessibility button (set it in the screenshot service's shortcut settings) or the " +
+                    "Screenshot tile in Quick Settings. Power + volume still makes an ordinary system screenshot.",
+                style = MaterialTheme.typography.bodyMedium, color = c.text,
+            )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                SharpButton("Add the Quick Settings tile", {
+                    context.getSystemService(StatusBarManager::class.java).requestAddTileService(
+                        ComponentName(context, CaptureTileService::class.java),
+                        "Screenshot",
+                        Icon.createWithResource(context, R.drawable.ic_capture),
+                        context.mainExecutor,
+                    ) { }
+                })
+            }
+        }
+
+        Panel(title = "Capture") {
+            var format by remember { mutableStateOf(prefs.format) }
+            var quality by remember { mutableIntStateOf(prefs.jpegQuality) }
+            var crop by remember { mutableStateOf(prefs.crop) }
+            var ocr by remember { mutableStateOf(prefs.ocr) }
+            Group(title = "Format") {
+                Column(Modifier.padding(TmDimens.panelPad), verticalArrangement = Arrangement.spacedBy(TmDimens.space2)) {
+                    Segmented(CaptureFormat.entries, format, { format = it; prefs.format = it }, { it.label })
+                    if (format == CaptureFormat.JPEG) {
+                        Text("JPEG quality", style = MaterialTheme.typography.labelMedium, color = c.text2)
+                        Segmented(listOf(80, 90, 95, 100), quality, { quality = it; prefs.jpegQuality = it }, { "$it" })
+                    }
+                }
+            }
+            Group(title = "Crop") {
+                Column(Modifier.padding(TmDimens.panelPad)) {
+                    Segmented(CropMode.entries, crop, { crop = it; prefs.crop = it }, {
+                        when (it) {
+                            CropMode.NONE -> "Full"
+                            CropMode.SYSTEM_BARS -> "No bars"
+                            CropMode.APP_WINDOW -> "App only"
+                        }
+                    })
+                    Text(crop.label, style = MaterialTheme.typography.bodySmall, color = c.text2, modifier = Modifier.padding(top = TmDimens.space1))
+                }
+            }
+            SwitchRow("Recognise text (OCR)", ocr, { ocr = it; prefs.ocr = it }, "On the phone, offline; saved as subdicta:OcrText")
+            SwitchRow("Location", location, { location = it; prefs.location = it }, "GPS coordinates in EXIF")
+            var languages by remember { mutableStateOf(prefs.languages.joinToString(", ")) }
+            OutlinedTextField(
+                value = languages,
+                onValueChange = { languages = it; prefs.languages = it.split(',', ' ').filter(String::isNotBlank) },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Dictation languages (first is default)") },
+                singleLine = true,
+                colors = tmFieldColors(),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            )
+        }
+
+        Panel(title = "Buttons after a screenshot") {
+            var bar by remember { mutableStateOf(prefs.barActions) }
+            Text("Shown under the dictation field.", style = MaterialTheme.typography.bodySmall, color = c.text2)
+            for (a in BarAction.entries) {
+                CheckRow(a.label, a in bar) { on ->
+                    bar = if (on) bar + a else bar - a
+                    prefs.barActions = bar
                 }
             }
         }
 
-        Section("Listening")
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                if (listening) "On — watching for screenshots" else "Off — turn on to start",
-                Modifier.weight(1f),
-                color = if (listening) Ok else Color.Unspecified,
-                fontWeight = FontWeight.Bold,
-            )
-            Switch(checked = listening, onCheckedChange = { on ->
-                app.prefs.listening = on
-                listening = on
-                if (on) ScreenshotService.start(context) else ScreenshotService.stop(context)
-            })
+        Panel(title = "Appearance") {
+            Segmented(ThemeChoice.entries, theme, onTheme, { it.label })
         }
-        if (listening && missing.isNotEmpty()) {
-            Text(
-                "Will not work until granted: " + missing.joinToString { it.label },
-                color = Missing,
-                style = MaterialTheme.typography.bodySmall,
+
+        Panel(title = "Legacy: system screenshots") {
+            SwitchRow(
+                "Watch system screenshots",
+                listening,
+                { on ->
+                    listening = on
+                    prefs.listening = on
+                    if (on) ScreenshotService.start(context) else ScreenshotService.stop(context)
+                },
+                "After power + volume: a mic button for 4 s; the text goes into a B-Ring patch (<name>.xmp)",
             )
         }
 
-        Section("Recent screenshots")
-        RecentList(tick)
+        Panel(title = "Recent screenshots") { RecentList(tick) }
 
-        Spacer(Modifier.height(16.dp))
         val version = remember { runCatching { coreVersion() }.getOrElse { "error: ${it.message}" } }
-        Text("Rust core: $version", style = MaterialTheme.typography.labelSmall)
+        Text("Subdicta ${BuildConfig.VERSION_NAME} · Rust core $version", style = Tm.text.eyebrow, color = c.text2)
     }
 }
 
-@Composable
-private fun Section(title: String) {
-    Spacer(Modifier.height(8.dp))
-    Text(title, style = MaterialTheme.typography.titleMedium)
-    HorizontalDivider()
-}
-
-/**
- * The last screenshots with their description and where it is: the pending
- * patch next to the file, already taken by B-Ring, or (older test files) in
- * the image's own XMP.
- */
+/** The last screenshots with what Subdicta knows about each. */
 @Composable
 private fun RecentList(tick: Int) {
     val context = LocalContext.current
-    val rows by produceState(emptyList<Triple<String, String, String?>>(), tick) {
+    val c = Tm.colors
+    data class RowData(val name: String, val text: String, val note: String?)
+    val rows by produceState(emptyList<RowData>(), tick) {
         value = withContext(Dispatchers.IO) {
             val prefs = context.subdicta.prefs
             prefs.recent.map { path ->
+                val name = File(path).name
                 runCatching {
+                    if (!File(path).exists()) return@runCatching RowData(name, "(file missing)", null)
+                    val captured = runCatching { readCapture(path) }.getOrNull()
+                    if (captured != null) {
+                        return@runCatching RowData(name, captured.dictation ?: "(no text)", captured.sourceAppLabel)
+                    }
                     val pending = readPatch(path)
                     val saved = prefs.description(path)
-                    val inFile = if (File(path).exists()) readDescription(path) else null
+                    val inFile = readDescription(path)
                     when {
-                        pending != null -> Triple(path, pending, "waiting for B-Ring")
-                        saved != null -> Triple(path, saved, "taken by B-Ring")
-                        inFile != null -> Triple(path, inFile, "in the image file")
-                        !File(path).exists() -> Triple(path, "(file missing)", null)
-                        else -> Triple(path, "(no description)", null)
+                        pending != null -> RowData(name, pending, "patch waiting for B-Ring")
+                        saved != null -> RowData(name, saved, "patch taken by B-Ring")
+                        inFile != null -> RowData(name, inFile, "in the image file")
+                        else -> RowData(name, "(no description)", null)
                     }
-                }.getOrElse { Triple(path, "read error: ${it.message}", null) }
+                }.getOrElse { RowData(name, "read error: ${it.message}", null) }
             }
         }
     }
-    if (rows.isEmpty()) Text("Nothing yet.", style = MaterialTheme.typography.bodySmall)
-    for ((path, description, state) in rows) {
-        Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(12.dp)) {
-                Text(File(path).name, style = MaterialTheme.typography.labelMedium)
-                Text(description, style = MaterialTheme.typography.bodySmall)
-                if (state != null) Text(state, style = MaterialTheme.typography.labelSmall, color = Ok)
-            }
+    if (rows.isEmpty()) Text("Nothing yet.", style = MaterialTheme.typography.bodySmall, color = c.text2)
+    rows.forEachIndexed { i, r ->
+        if (i > 0) RowDivider()
+        Column {
+            Text(r.name, style = Tm.text.numeric, color = c.text2)
+            Text(r.text, style = MaterialTheme.typography.bodySmall, color = c.text)
+            if (r.note != null) Text(r.note, style = MaterialTheme.typography.labelSmall, color = c.text2)
         }
     }
 }
+

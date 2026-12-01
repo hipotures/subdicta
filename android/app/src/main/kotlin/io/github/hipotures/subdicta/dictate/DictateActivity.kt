@@ -1,235 +1,299 @@
 package io.github.hipotures.subdicta.dictate
 
 import android.Manifest
-import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
-import android.speech.RecognitionListener
-import android.speech.RecognizerIntent
-import android.speech.SpeechRecognizer
-import android.text.Editable
-import android.text.InputType
-import android.text.TextWatcher
 import android.util.Log
-import android.view.Gravity
-import android.view.KeyEvent
-import android.view.ViewGroup
-import android.view.inputmethod.EditorInfo
-import android.widget.Button
-import android.widget.EditText
-import android.widget.LinearLayout
-import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.unit.dp
+import io.github.hipotures.subdicta.BarAction
+import io.github.hipotures.subdicta.CropMode
 import io.github.hipotures.subdicta.Perms
 import io.github.hipotures.subdicta.SubdictaApp.Companion.TAG
+import io.github.hipotures.subdicta.capture.Capture
 import io.github.hipotures.subdicta.subdicta
+import io.github.hipotures.subdicta.ui.Panel
+import io.github.hipotures.subdicta.ui.SharpButton
+import io.github.hipotures.subdicta.ui.SubdictaTheme
+import io.github.hipotures.subdicta.ui.tmFieldColors
+import themechanics.compose.Tm
+import themechanics.compose.TmDimens
 import java.io.File
 
 /**
- * The dictation dialog. An Activity (not an overlay) because Android only lets
- * a visible app use the microphone. Starts listening at once (pl-PL, partial
- * results shown live); the text can be corrected by hand. "Save" / Enter
- * writes it into the screenshot and closes; "Cancel" / a tap outside closes
- * without touching the file.
+ * The dictation sheet. An Activity (not an overlay) because Android only lets
+ * a visible app use the microphone. Starts listening at once; the text can be
+ * corrected by hand.
+ *
+ * Two kinds of target:
+ * - a capture Subdicta took itself ([startCapture]): "Save" writes the
+ *   screenshot with the text in its metadata; "Skip", Back or a tap outside
+ *   writes it without text; the bar can switch the crop, share, edit, copy
+ *   the OCR text or discard it.
+ * - a system screenshot (legacy watcher, [start]): "Save" writes a B-Ring
+ *   metadata patch next to it; "Cancel" leaves it alone.
  */
-class DictateActivity : Activity() {
-    private lateinit var path: String
-    private lateinit var field: EditText
-    private lateinit var status: TextView
-    private lateinit var micButton: Button
-    private var recognizer: SpeechRecognizer? = null
-    private var listening = false
-
-    /** The text before the utterance being recognised; partial results are appended to it. */
-    private var committed = ""
-
-    /** True while the code (not the user) changes [field]. */
-    private var programmatic = false
+class DictateActivity : ComponentActivity() {
+    private var capture: Capture? = null
+    private var path: String? = null
+    private lateinit var dictation: Dictation
+    private var closed = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        path = intent.getStringExtra(EXTRA_PATH) ?: return finish()
-        Log.i(TAG, "dictation opened for $path")
-        setFinishOnTouchOutside(true)
-        setContentView(layout())
-        window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        window.setGravity(Gravity.BOTTOM)
-        if (Perms.runtime(this, Manifest.permission.RECORD_AUDIO)) {
-            startListening()
-        } else {
-            status.text = "No microphone permission — type the description."
-        }
+        capture = intent.getLongExtra(EXTRA_CAPTURE, -1L).takeIf { it >= 0 }?.let { Capture.get(it) }
+        path = intent.getStringExtra(EXTRA_PATH)
+        if (capture == null && path == null) return finish()
+        Log.i(TAG, "dictation opened for ${capture?.id ?: path}")
+        val prefs = subdicta.prefs
+        dictation = Dictation(this, prefs.languages)
+        enableEdgeToEdge()
+        setContent { SubdictaTheme(prefs.theme) { Sheet() } }
+        if (Perms.runtime(this, Manifest.permission.RECORD_AUDIO)) dictation.start()
+        else dictation.stop("No microphone permission — type instead.")
     }
 
     override fun onDestroy() {
-        recognizer?.destroy()
-        recognizer = null
+        dictation.destroy()
+        // Left without a choice (Home, another app): a capture is still kept.
+        if (!closed) skip()
         super.onDestroy()
     }
 
-    private fun layout(): LinearLayout {
-        val pad = dp(16)
-        status = TextView(this).apply { text = File(path).name }
-        field = EditText(this).apply {
-            hint = "Why this screenshot?"
-            // Single logical line (Enter = save) that still wraps visually.
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-            setHorizontallyScrolling(false)
-            maxLines = 6
-            imeOptions = EditorInfo.IME_ACTION_DONE
-            setOnEditorActionListener { _, action, event ->
-                val enter = event?.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN
-                if (action == EditorInfo.IME_ACTION_DONE || enter) {
-                    save()
-                    true
-                } else {
-                    false
+    @OptIn(ExperimentalLayoutApi::class)
+    @Composable
+    private fun Sheet() {
+        val c = Tm.colors
+        val cap = capture
+        var crop by remember { mutableStateOf(cap?.crop ?: CropMode.NONE) }
+        val actions = remember { subdicta.prefs.barActions }
+        BackHandler { if (cap != null) skip() else cancel() }
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.35f))
+                .clickable(remember { MutableInteractionSource() }, indication = null) {
+                    if (cap != null) skip() else cancel()
+                },
+            contentAlignment = Alignment.BottomCenter,
+        ) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .imePadding()
+                    .navigationBarsPadding()
+                    // Taps on the sheet itself do not count as "outside".
+                    .clickable(remember { MutableInteractionSource() }, indication = null) {},
+            ) {
+                val title = when {
+                    cap != null -> listOfNotNull("Screenshot", cap.sourceAppLabel).joinToString(" · ")
+                    else -> File(path!!).name
+                }
+                Panel(Modifier.border(TmDimens.bw1, c.line1, RectangleShape), title = title) {
+                    // With the keyboard up there is no room for the preview.
+                    if (cap != null && !WindowInsets.isImeVisible) {
+                        val preview = remember(crop) { cap.cropped(crop).asImageBitmap() }
+                        Image(
+                            preview,
+                            "Screenshot preview",
+                            Modifier.fillMaxWidth().heightIn(max = 160.dp).border(TmDimens.bw3, c.line3),
+                            contentScale = ContentScale.Fit,
+                        )
+                    }
+                    Text(dictation.status, style = MaterialTheme.typography.bodySmall, color = c.text2)
+                    OutlinedTextField(
+                        value = dictation.text,
+                        onValueChange = { v ->
+                            // Enter saves (as before); the keyboard's newline never lands in the text.
+                            if (v.text.count { it == '\n' } > dictation.text.text.count { it == '\n' }) save()
+                            else dictation.edit(v)
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        placeholder = { Text("Why this screenshot?") },
+                        maxLines = 6,
+                        colors = tmFieldColors(),
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { save() }),
+                    )
+                    val bar = if (cap != null) BarAction.entries.filter { it in actions } else listOf(BarAction.LANGUAGE)
+                    if (bar.isNotEmpty()) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(TmDimens.space2)) {
+                            for (a in bar) {
+                                when (a) {
+                                    BarAction.CROP -> SharpButton("Crop: ${crop.short}", {
+                                        crop = CropMode.entries[(crop.ordinal + 1) % CropMode.entries.size]
+                                        cap?.crop = crop
+                                    })
+                                    BarAction.LANGUAGE -> SharpButton(dictation.language, dictation::nextLanguage)
+                                    BarAction.SHARE -> SharpButton("Share", { save(then = After.SHARE) })
+                                    BarAction.EDIT -> SharpButton("Edit", { save(then = After.EDIT) })
+                                    BarAction.COPY_TEXT -> SharpButton("Copy text", ::copyOcr)
+                                    BarAction.DISCARD -> SharpButton("Discard", ::discard, danger = true)
+                                }
+                            }
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(TmDimens.space2), verticalAlignment = Alignment.CenterVertically) {
+                        SharpButton(if (dictation.listening) "Stop" else "Mic", dictation::toggle)
+                        Spacer(Modifier.weight(1f))
+                        if (cap != null) SharpButton("Skip", ::skip) else SharpButton("Cancel", ::cancel)
+                        SharpButton("Save", { save() }, primary = true)
+                    }
                 }
             }
-            addTextChangedListener(object : TextWatcher {
-                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
-                override fun afterTextChanged(s: Editable?) {
-                    // The user is typing: stop dictation so it does not overwrite the edit.
-                    if (!programmatic && listening) stopListening("Editing by hand.")
-                }
-            })
-        }
-        micButton = Button(this).apply {
-            text = "🎤"
-            setOnClickListener { if (listening) stopListening("Stopped.") else startListening() }
-        }
-        val cancel = Button(this).apply {
-            text = "Cancel"
-            setOnClickListener { close() }
-        }
-        val save = Button(this).apply {
-            text = "Save"
-            setOnClickListener { save() }
-        }
-        val buttons = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.END
-            addView(micButton)
-            addView(cancel)
-            addView(save)
-        }
-        return LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(pad, pad, pad, pad / 2)
-            addView(status)
-            addView(field, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-            addView(buttons, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
     }
 
-    private fun startListening() {
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            status.text = "Speech recognition unavailable — type the description."
-            return
-        }
-        committed = field.text.toString()
-        recognizer?.destroy()
-        recognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
-            setRecognitionListener(listener)
-            startListening(
-                Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE, LANGUAGE)
-                    .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                    .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName),
-            )
-        }
-        listening = true
-        status.text = "Starting the microphone…"
-    }
-
-    private fun stopListening(message: String) {
-        listening = false
-        recognizer?.cancel()
-        status.text = message
-    }
-
-    private val listener = object : RecognitionListener {
-        override fun onReadyForSpeech(params: Bundle?) {
-            status.text = "Listening… ($LANGUAGE)"
+    private val CropMode.short: String
+        get() = when (this) {
+            CropMode.NONE -> "full"
+            CropMode.SYSTEM_BARS -> "no bars"
+            CropMode.APP_WINDOW -> "app"
         }
 
-        override fun onBeginningOfSpeech() = Unit
-        override fun onRmsChanged(rmsdB: Float) = Unit
-        override fun onBufferReceived(buffer: ByteArray?) = Unit
+    private enum class After { NOTHING, SHARE, EDIT }
 
-        override fun onEndOfSpeech() {
-            status.text = "Processing…"
+    private fun save(then: After = After.NOTHING) {
+        if (closed) return
+        val text = dictation.text.text.trim()
+        val cap = capture
+        if (cap != null) {
+            finishCapture(cap, text, then)
+        } else {
+            if (text.isNotEmpty()) subdicta.saveDescription(path!!, text)
         }
-
-        override fun onPartialResults(partialResults: Bundle?) {
-            if (listening) best(partialResults)?.let { show(join(committed, it)) }
-        }
-
-        override fun onResults(results: Bundle?) {
-            if (!listening) return
-            best(results)?.let { show(join(committed, it)) }
-            committed = field.text.toString()
-            listening = false
-            status.text = "Done — Save / Enter, or 🎤 to add more."
-        }
-
-        override fun onError(error: Int) {
-            Log.w(TAG, "speech recognizer error $error")
-            if (!listening) return
-            listening = false
-            status.text = when (error) {
-                SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Heard nothing — 🎤 to try again."
-                SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "No microphone permission."
-                SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> "Language $LANGUAGE not available for speech recognition."
-                else -> "Recognition error ($error)."
-            }
-        }
-
-        override fun onEvent(eventType: Int, params: Bundle?) = Unit
-    }
-
-    private fun best(bundle: Bundle?): String? =
-        bundle?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.takeIf { it.isNotBlank() }
-
-    private fun join(before: String, spoken: String): String =
-        if (before.isBlank()) spoken else before.trimEnd() + " " + spoken
-
-    private fun show(text: String) {
-        programmatic = true
-        field.setText(text)
-        field.setSelection(text.length)
-        programmatic = false
-    }
-
-    /** Set by the first save: Enter reaches the editor listener twice (key and IME action). */
-    private var saved = false
-
-    private fun save() {
-        if (saved) return
-        saved = true
-        val text = field.text.toString().trim()
-        if (text.isNotEmpty()) subdicta.saveDescription(path, text)
         close()
     }
 
+    /** A capture without text (the screenshot is still saved). */
+    private fun skip() {
+        if (closed) return
+        capture?.let { finishCapture(it, "", After.NOTHING) }
+        close()
+    }
+
+    private fun cancel() = close()
+
+    private fun discard() {
+        capture?.let { Capture.remove(it.id) }
+        Toast.makeText(this, "Screenshot discarded", Toast.LENGTH_SHORT).show()
+        close()
+    }
+
+    private fun copyOcr() {
+        val cap = capture ?: return
+        val app = subdicta
+        app.io.execute {
+            val text = runCatching { cap.ocr.get() }.getOrNull()?.text
+            app.main.post {
+                if (text == null) {
+                    Toast.makeText(app, "No text found", Toast.LENGTH_SHORT).show()
+                } else {
+                    app.getSystemService(ClipboardManager::class.java)
+                        .setPrimaryClip(ClipData.newPlainText("Screenshot text", text))
+                }
+            }
+        }
+    }
+
+    private fun finishCapture(cap: Capture, text: String, then: After) {
+        val app = subdicta
+        val language = dictation.usedLanguage ?: dictation.language
+        Capture.remove(cap.id)
+        app.io.execute {
+            val result = runCatching { cap.finish(app, text.ifEmpty { null }, language) }
+            result.exceptionOrNull()?.let { Log.e(TAG, "capture ${cap.id}", it) }
+            app.main.post {
+                result.fold(
+                    { uri ->
+                        Toast.makeText(app, if (text.isEmpty()) "Screenshot saved" else "Screenshot saved with text", Toast.LENGTH_SHORT).show()
+                        val mime = cap.format.mime
+                        val intent = when (then) {
+                            After.NOTHING -> null
+                            After.SHARE -> Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, uri)
+                                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            After.EDIT -> Intent(Intent.ACTION_EDIT).setDataAndType(uri, mime)
+                                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                        }
+                        intent?.let {
+                            runCatching {
+                                app.startActivity(Intent.createChooser(it, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                            }
+                        }
+                    },
+                    { Toast.makeText(app, "Not saved: ${it.message}", Toast.LENGTH_LONG).show() },
+                )
+            }
+        }
+    }
+
     private fun close() {
-        listening = false
-        recognizer?.cancel()
+        closed = true
+        dictation.destroy()
         finishAndRemoveTask()
     }
 
-    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
-
     companion object {
         private const val EXTRA_PATH = "path"
-        private const val LANGUAGE = "pl-PL"
+        private const val EXTRA_CAPTURE = "capture"
 
-        fun start(context: Context, path: String) {
+        /** For a system screenshot (legacy watcher): the text becomes a patch. */
+        fun start(context: Context, path: String) = launch(context, Intent().putExtra(EXTRA_PATH, path))
+
+        /** For a capture held in memory ([Capture.put]). */
+        fun startCapture(context: Context, id: Long) = launch(context, Intent().putExtra(EXTRA_CAPTURE, id))
+
+        private fun launch(context: Context, extras: Intent) {
             context.startActivity(
                 Intent(context, DictateActivity::class.java)
-                    .putExtra(EXTRA_PATH, path)
+                    .putExtras(extras)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
             )
         }

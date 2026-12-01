@@ -1,11 +1,48 @@
 # Subdicta
 
-A private Android micro-app (sideloaded over ADB): after you take a screenshot, a floating
-mic button shows for 4 s. Tap it → a small dialog with live dictation (`SpeechRecognizer`,
-`pl-PL`) → "Save"/Enter writes the description as XMP `dc:description` into a **metadata
-patch** next to the screenshot, `<screenshot>.xmp`. The screenshot itself is not modified.
+A private Android micro-app (sideloaded over ADB) that **takes the screenshot itself** and
+lets you dictate why: press the accessibility button or the *Screenshot* Quick Settings tile
+→ Subdicta grabs the screen into memory → a sheet with a preview and live dictation
+(`SpeechRecognizer`, languages from the settings, PL⇄EN switch) → **one** write of
+`DCIM/Screenshots/Screenshot_YYYYMMDD_HHMMSS.<ext>` with everything inside the file.
+B-Ring then uploads it once, already described.
 
-## Metadata patches (B-Ring)
+## Capture
+
+- **Trigger**: `CaptureService` (an `AccessibilityService`, `takeScreenshot()`) via the
+  accessibility button/shortcut, or `CaptureTileService` (closes the shade, then shoots).
+  At most one capture per 1/3 s. Power + volume still makes an ordinary system screenshot.
+  A sideloaded app may need *App info → ⋮ → Allow restricted settings* before the service can be enabled.
+- **Format**: WebP lossless (default), PNG, or JPEG with a chosen quality.
+- **Crop**: full screen / without status and navigation bars (only cut when they are showing)
+  / the app window only. The bar after the shot can switch it for that one screenshot.
+- **Sheet**: Save (with text), Skip / Back / tap outside (saved without text), plus the buttons
+  chosen in settings: Crop, Language, Share, Edit, Copy text (OCR), Discard (not saved).
+- **Writing**: MediaStore insert with `IS_PENDING=1`, bytes, then `IS_PENDING=0`.
+
+### Metadata in the file
+
+Standard EXIF (Make, Model, Software, DateTime/Original/Digitized with offsets, pixel size,
+GPS if *Location* is on) and XMP `xmp:CreateDate`, `xmp:CreatorTool`, plus Subdicta's own namespace
+`xmlns:subdicta="https://github.com/hipotures/subdicta/ns/1.0/"`:
+
+| Field | Value |
+|---|---|
+| `subdicta:Dictation`, `subdicta:DictationLanguage` | the dictated note and its language (only when there is a note) |
+| `subdicta:SourceApp`, `subdicta:SourceAppLabel` | package and name of the app on screen |
+| `subdicta:OcrText`, `subdicta:OcrEngine` | text recognised on the phone (ML Kit, offline); only if any was found |
+| `subdicta:CapturedAt` | ISO 8601 with offset |
+| `subdicta:OriginalSize`, `subdicta:Crop`, `subdicta:CropRect` | full screen size, crop mode, kept rectangle |
+| `subdicta:Format`, `subdicta:Quality` | `webp-lossless` / `png` / `jpeg` and JPEG quality |
+| `subdicta:Version` | app version with the commit (`0.1.<n>+<hash>`) |
+
+WebP gets an extended (`VP8X`) container with `EXIF` and `XMP ` chunks, PNG `eXIf` + `iTXt`,
+JPEG `APP1` Exif + `APP1` XMP. The Rust core writes and reads all of it back before the file is saved.
+
+## Legacy: system screenshots and metadata patches (B-Ring)
+
+Off by default (*Legacy* switch). After a system screenshot a floating mic button shows for 4 s;
+the dictated text goes into a patch next to the screenshot, `<screenshot>.xmp`, the image is not modified.
 
 B-Ring uploads a new screenshot within seconds; rewriting the file afterwards would make
 the Ring keep a second copy. So the description travels as a separate small file:
@@ -27,11 +64,12 @@ Writes are atomic (hidden temp file + rename) and announced with `MediaScannerCo
 
 | Layer | Where | What |
 |---|---|---|
-| Rust core | `crates/subdicta-core` | XMP patches, XMP parsing/injection for PNG/JPEG, screenshot path filter, tests |
+| Rust core | `crates/subdicta-core` | capture metadata (EXIF TIFF writer, WebP/PNG/JPEG embedding, `subdicta:` XMP), XMP patches, tests |
 | Rust ↔ Kotlin | `crates/subdicta-uniffi` | UniFFI (proc-macro) → `libsubdicta_uniffi.so` + Kotlin bindings (JNA) |
-| Android | `android/app` | `ScreenshotService` (FGS + `ContentObserver`), `MicOverlay` (`SYSTEM_ALERT_WINDOW`), `DictateActivity` (translucent dialog), `MainActivity` (Compose: permissions, on/off switch, last 5 screenshots) |
+| Android | `android/app` | `capture/` (accessibility service, QS tile, capture session, OCR), `DictateActivity` (Compose sheet), `MainActivity` (setup and settings, last 5 screenshots), `watch/` (legacy watcher) |
+| UI | `android/third_party/the-mechanics` | The Mechanics design system (git submodule, as in b-ring); `ui/Components.kt` mirrors b-ring's |
 
-Gradle runs `android/build-rust.sh` (cargo-ndk, NDK 30, API 30) in `preBuild`;
+After cloning: `git submodule update --init`. Gradle runs `android/build-rust.sh` (cargo-ndk, NDK 30, API 30) in `preBuild`;
 `jniLibs/` and `src/generated/` are generated and gitignored.
 
 ## Build and install
@@ -48,7 +86,8 @@ Android SDK in `~/Android/Sdk` with NDK `30.0.16248370`, JDK 17.
 ## Checking on the phone
 
 ```bash
-adb logcat -s Subdicta                      # detections, patches written, errors
+adb logcat -s Subdicta                      # captures, saves, patches, errors
+exiftool -a -G1 -XMP-subdicta:all -EXIF:all pulled/<file>.webp
 adb pull /sdcard/DCIM/Screenshots/<file>.jpg.xmp pulled/ && exiftool -XMP:Description pulled/<file>.jpg.xmp
 ```
 

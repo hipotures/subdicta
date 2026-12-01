@@ -94,6 +94,7 @@ class ScreenshotService : Service() {
             MediaStore.MediaColumns.DATA,
             MediaStore.MediaColumns.RELATIVE_PATH,
             MediaStore.MediaColumns.DISPLAY_NAME,
+            MediaStore.MediaColumns.OWNER_PACKAGE_NAME,
         )
         // Pending (still being written) rows are excluded by default: a
         // screenshot shows up here once it is complete.
@@ -101,6 +102,8 @@ class ScreenshotService : Service() {
             contentResolver.query(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, projection, args, null)?.use { c ->
                 buildList {
                     while (c.moveToNext()) {
+                        // Subdicta's own captures already carry their note.
+                        if (c.getString(3) == packageName) continue
                         val path = c.getString(0) ?: run {
                             val rel = c.getString(1) ?: return@run null
                             val name = c.getString(2) ?: return@run null
