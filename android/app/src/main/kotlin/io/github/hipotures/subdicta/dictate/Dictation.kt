@@ -78,15 +78,20 @@ class Dictation(private val context: Context, languages: List<String>, private v
         if (onDevice && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
         else SpeechRecognizer.createSpeechRecognizer(context)
 
-    /** One utterance; called again after each one while [listening]. */
     /**
-     * On the phone's own recognizer (Android 13+) one long segmented session:
-     * it hands over each sentence ([RecognitionListener.onSegmentResults])
-     * without ending at pauses, so no stop beeps and no words lost between
-     * restarts. The online service does not support it: one utterance at a time.
+     * On the phone's own recognizer: Subdicta feeds its own [Microphone] into
+     * one segmented session; sentences come in [RecognitionListener.onSegmentResults]
+     * and pauses end nothing (no clicks, no restarts, no lost words). If the
+     * recognizer refuses that, it falls back to one utterance at a time, like
+     * the online service.
      */
-    private val segmented get() = onDevice && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
+    private var ownMic = onDevice && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
+    private var mic: Microphone? = null
 
+    /** Something was recognised in the current session (so the own mic works). */
+    private var recognised = false
+
+    /** One session (own mic) or one utterance; called again after each while [listening]. */
     private fun listen() {
         committed = text.text
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
@@ -99,10 +104,19 @@ class Dictation(private val context: Context, languages: List<String>, private v
                 // Hints only; many recognizers ignore them, hence the restarts.
                 .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 4_000L)
                 .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 3_000L)
-        if (segmented) {
-            intent.putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION, RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS)
-                .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, SESSION_MS)
+        mic?.close()
+        mic = null
+        if (ownMic) {
+            val m = Microphone()
+            mic = m
+            intent.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, m.source)
+                .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1)
+                .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, android.media.AudioFormat.ENCODING_PCM_16BIT)
+                .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, Microphone.RATE)
+                .putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION, RecognizerIntent.EXTRA_AUDIO_SOURCE)
+            m.start()
         }
+        recognised = false
         recognizer?.startListening(intent)
     }
 
@@ -114,7 +128,14 @@ class Dictation(private val context: Context, languages: List<String>, private v
     fun stop(message: String, flush: Boolean = false) {
         listening = false
         flushing = flush
-        if (flush) recognizer?.stopListening() else recognizer?.cancel()
+        if (flush) {
+            // Own mic: ending the audio makes the recognizer finish the last sentence.
+            mic?.finish() ?: recognizer?.stopListening()
+        } else {
+            recognizer?.cancel()
+            mic?.close()
+            mic = null
+        }
         status = message
     }
 
@@ -129,11 +150,14 @@ class Dictation(private val context: Context, languages: List<String>, private v
         committed = text.text
         usedLanguage = language
         failures = 0
+        recognised = true
     }
 
     fun destroy() {
         listening = false
         main.removeCallbacksAndMessages(null)
+        mic?.close()
+        mic = null
         recognizer?.destroy()
         recognizer = null
     }
@@ -178,6 +202,11 @@ class Dictation(private val context: Context, languages: List<String>, private v
             Log.i(TAG, "speech recognizer error $error (listening=$listening, failures=$failures)")
             flushing = false
             if (!listening) return
+            if (ownMic && !recognised && error !in setOf(SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT, SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS)) {
+                Log.i(TAG, "recognizer refused Subdicta's audio ($error); it opens the mic itself from now on")
+                ownMic = false
+                return again(RETRY_MS, fresh = true)
+            }
             when (error) {
                 // A pause with nothing said: keep listening, as long as it takes.
                 SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> return again(fresh = true)
@@ -226,8 +255,6 @@ class Dictation(private val context: Context, languages: List<String>, private v
 
     private companion object {
         const val RETRY_MS = 500L
-        /** A segmented session lasts at least this long (then a new one starts). */
-        const val SESSION_MS = 30 * 60_000L
         const val MAX_FAILURES = 10
     }
 }
