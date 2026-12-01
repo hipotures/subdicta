@@ -181,19 +181,24 @@ private fun Screen(theme: ThemeChoice, onTheme: (ThemeChoice) -> Unit) {
                 )
             }
             Text(
-                "Or the Screenshot tile in Quick Settings. Power + volume down still makes an ordinary system screenshot.",
+                "Power + volume down still makes an ordinary system screenshot.",
                 style = MaterialTheme.typography.bodySmall, color = c.text2,
             )
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                SharpButton("Add the Quick Settings tile", {
+            var tile by remember(tick) { mutableStateOf(Shortcuts.tile(context)) }
+            SwitchRow("Tile in Quick Settings", tile, { on ->
+                if (write) {
+                    tile = on
+                    Shortcuts.setTile(context, on)
+                } else if (on && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    // Without adb's permission Android can only offer to add it.
                     context.getSystemService(StatusBarManager::class.java).requestAddTileService(
                         ComponentName(context, CaptureTileService::class.java),
                         "Screenshot",
                         Icon.createWithResource(context, R.drawable.ic_capture),
                         context.mainExecutor,
-                    ) { }
-                })
-            }
+                    ) { tick++ }
+                }
+            }, "\"Screenshot\" in the pull-down panel")
         }
 
         Panel(title = "Capture") {
@@ -203,7 +208,9 @@ private fun Screen(theme: ThemeChoice, onTheme: (ThemeChoice) -> Unit) {
             var ocr by remember { mutableStateOf(prefs.ocr) }
             Group(title = "Format") {
                 Column(Modifier.padding(TmDimens.panelPad), verticalArrangement = Arrangement.spacedBy(TmDimens.space2)) {
-                    Segmented(CaptureFormat.entries, format, { format = it; prefs.format = it }, { it.label })
+                    // Short names, so each fits its cell (centred); the full one below.
+                    Segmented(CaptureFormat.entries, format, { format = it; prefs.format = it }, { it.label.substringBefore(' ') })
+                    Text(format.label, style = MaterialTheme.typography.bodySmall, color = c.text2)
                     if (format == CaptureFormat.JPEG) {
                         Text("JPEG quality", style = MaterialTheme.typography.labelMedium, color = c.text2)
                         Segmented(listOf(80, 90, 95, 100), quality, { quality = it; prefs.jpegQuality = it }, { "$it" })
