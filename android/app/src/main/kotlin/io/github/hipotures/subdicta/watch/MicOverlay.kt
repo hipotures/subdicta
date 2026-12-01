@@ -10,6 +10,7 @@ import android.provider.Settings
 import android.util.Log
 import android.view.Display
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.ImageView
@@ -20,6 +21,11 @@ import io.github.hipotures.subdicta.dictate.DictateActivity
 /**
  * The floating mic button over the current app. Disappears by itself after
  * [TIMEOUT_MS]; a tap opens [DictateActivity] for the screenshot. Main thread only.
+ *
+ * Samsung's screenshot toolbar (window "SmartCapture") covers the whole screen
+ * above every app overlay for a few seconds and swallows the first tap. So any
+ * touch outside the button restarts the timeout: the first tap closes the
+ * toolbar, the second one reaches the button.
  */
 class MicOverlay(context: Context) {
     private val ctx: Context = context.createWindowContext(
@@ -45,6 +51,10 @@ class MicOverlay(context: Context) {
                 .onSuccess { view = v }
                 .onFailure { Log.w(TAG, "overlay addView failed", it) }
         }
+        restartTimeout()
+    }
+
+    private fun restartTimeout() {
         main.removeCallbacks(autoHide)
         main.postDelayed(autoHide, TIMEOUT_MS)
     }
@@ -65,7 +75,12 @@ class MicOverlay(context: Context) {
             setColor(0xE6D32F2F.toInt())
         }
         contentDescription = "Describe screenshot"
+        setOnTouchListener { _, event ->
+            if (event.actionMasked == MotionEvent.ACTION_OUTSIDE) restartTimeout()
+            false
+        }
         setOnClickListener {
+            Log.i(TAG, "mic tapped for $path")
             val target = path
             hide()
             if (target != null) DictateActivity.start(ctx, target)
@@ -75,7 +90,8 @@ class MicOverlay(context: Context) {
     private fun params() = WindowManager.LayoutParams(
         dp(64), dp(64),
         WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+            WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
         PixelFormat.TRANSLUCENT,
     ).apply {
         gravity = Gravity.END or Gravity.CENTER_VERTICAL

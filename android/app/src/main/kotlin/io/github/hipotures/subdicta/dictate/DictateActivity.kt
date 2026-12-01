@@ -11,6 +11,7 @@ import android.speech.SpeechRecognizer
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
+import android.util.Log
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.ViewGroup
@@ -20,6 +21,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import io.github.hipotures.subdicta.Perms
+import io.github.hipotures.subdicta.SubdictaApp.Companion.TAG
 import io.github.hipotures.subdicta.subdicta
 import java.io.File
 
@@ -47,6 +49,7 @@ class DictateActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         path = intent.getStringExtra(EXTRA_PATH) ?: return finish()
+        Log.i(TAG, "dictation opened for $path")
         setFinishOnTouchOutside(true)
         setContentView(layout())
         window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
@@ -173,6 +176,7 @@ class DictateActivity : Activity() {
         }
 
         override fun onError(error: Int) {
+            Log.w(TAG, "speech recognizer error $error")
             if (!listening) return
             listening = false
             status.text = when (error) {

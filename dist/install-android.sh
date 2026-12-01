@@ -4,7 +4,8 @@
 #   --grant     also grant every permission over adb (mic, notifications, overlay,
 #               all-files access, battery whitelist): no taps in Settings while testing
 #   --no-rust   skip the Rust build (reuse the last .so)
-#   --run       open the app after installing
+#   --run       open the app after installing (also restarts the watcher: Samsung may
+#               not deliver MY_PACKAGE_REPLACED, so it does not restart by itself)
 # Usage: dist/install-android.sh [adb-target] [--release] [--grant] [--no-rust] [--run]
 #        (target e.g. 192.168.2.100:5555; default ADB_PHONE_IP:ADB_PHONE_PORT from .env, else the first device)
 set -euo pipefail
