@@ -21,7 +21,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Button
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -93,39 +93,52 @@ private fun Panel() {
             style = MaterialTheme.typography.bodySmall,
         )
 
+        val missing = perms.filter { it.required && !it.granted }
         Section("Permissions")
+        Text(
+            when {
+                missing.isNotEmpty() -> "${missing.size} required permission(s) missing — tap Grant."
+                perms.all { it.granted } -> "✓ All permissions granted. Nothing to do here."
+                else -> "✓ Required permissions granted."
+            },
+            color = if (missing.isEmpty()) Ok else Missing,
+            fontWeight = FontWeight.Bold,
+        )
         for (p in perms) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(p.label)
                     if (!p.required) Text("recommended", style = MaterialTheme.typography.labelSmall)
                 }
-                Text(
-                    if (p.granted) "YES" else "NO",
-                    color = if (p.granted) Ok else Missing,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 12.dp),
-                )
-                OutlinedButton(onClick = {
-                    val runtime = Perms.runtimePermission(p.kind)
-                    if (runtime != null && !p.granted) ask.launch(runtime) else Perms.openSettings(context, p.kind)
-                }) { Text("Open") }
+                if (p.granted) {
+                    Text("✓ Granted", color = Ok, fontWeight = FontWeight.Bold)
+                } else {
+                    Text("Missing", color = Missing, fontWeight = FontWeight.Bold, modifier = Modifier.padding(end = 12.dp))
+                    Button(onClick = {
+                        val runtime = Perms.runtimePermission(p.kind)
+                        if (runtime != null) ask.launch(runtime) else Perms.openSettings(context, p.kind)
+                    }) { Text("Grant") }
+                }
             }
         }
 
         Section("Listening")
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(if (listening) "On" else "Off", Modifier.weight(1f))
+            Text(
+                if (listening) "On — watching for screenshots" else "Off — turn on to start",
+                Modifier.weight(1f),
+                color = if (listening) Ok else Color.Unspecified,
+                fontWeight = FontWeight.Bold,
+            )
             Switch(checked = listening, onCheckedChange = { on ->
                 app.prefs.listening = on
                 listening = on
                 if (on) ScreenshotService.start(context) else ScreenshotService.stop(context)
             })
         }
-        val missing = perms.filter { it.required && !it.granted }
         if (listening && missing.isNotEmpty()) {
             Text(
-                "Missing: " + missing.joinToString { it.label },
+                "Will not work until granted: " + missing.joinToString { it.label },
                 color = Missing,
                 style = MaterialTheme.typography.bodySmall,
             )
