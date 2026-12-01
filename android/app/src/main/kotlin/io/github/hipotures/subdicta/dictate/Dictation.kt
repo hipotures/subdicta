@@ -43,6 +43,9 @@ class Dictation(private val context: Context, languages: List<String>, private v
     /** The text before the utterance being recognised; partial results are appended to it. */
     private var committed = ""
 
+    /** Recognizer failures in a row (silence does not count). */
+    private var failures = 0
+
     fun edit(value: TextFieldValue) {
         if (value.text != text.text && listening) stop("Editing by hand.")
         text = value
@@ -61,6 +64,7 @@ class Dictation(private val context: Context, languages: List<String>, private v
             status = "Speech recognition unavailable — type instead."
             return
         }
+        failures = 0
         recognizer?.destroy()
         recognizer = create().apply { setRecognitionListener(listener) }
         listening = true
@@ -127,18 +131,24 @@ class Dictation(private val context: Context, languages: List<String>, private v
             best(results)?.let {
                 show(join(committed, it))
                 usedLanguage = language
+                failures = 0
             }
             again()
         }
 
         override fun onError(error: Int) {
+            Log.i(TAG, "speech recognizer error $error (listening=$listening, failures=$failures)")
             if (!listening) return
             when (error) {
-                // A pause with nothing said, or the service still busy: keep listening.
-                SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> return again()
-                SpeechRecognizer.ERROR_RECOGNIZER_BUSY, SpeechRecognizer.ERROR_CLIENT -> return again(RETRY_MS)
+                // A pause with nothing said: keep listening, as long as it takes.
+                SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> return again(fresh = true)
+                SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS,
+                SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED,
+                SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> Unit
+                // Anything else (busy, disconnected, client, network…): a new
+                // recognizer after a moment; give up only if it keeps failing.
+                else -> if (++failures < MAX_FAILURES) return again(RETRY_MS, fresh = true)
             }
-            Log.w(TAG, "speech recognizer error $error")
             listening = false
             status = when (error) {
                 SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "No microphone permission."
@@ -152,10 +162,19 @@ class Dictation(private val context: Context, languages: List<String>, private v
         override fun onEvent(eventType: Int, params: Bundle?) = Unit
     }
 
-    /** The next utterance. */
-    private fun again(delayMs: Long = 0) {
+    /** The next utterance; [fresh] replaces the recognizer (after an error it may not start again). */
+    private fun again(delayMs: Long = 0, fresh: Boolean = false) {
         status = "Listening… ($language)"
-        if (delayMs == 0L) listen() else main.postDelayed({ if (listening) listen() }, delayMs)
+        val go = {
+            if (listening) {
+                if (fresh) {
+                    recognizer?.destroy()
+                    recognizer = create().apply { setRecognitionListener(listener) }
+                }
+                listen()
+            }
+        }
+        if (delayMs == 0L) go() else main.postDelayed(go, delayMs)
     }
 
     private fun best(bundle: Bundle?): String? =
@@ -167,6 +186,7 @@ class Dictation(private val context: Context, languages: List<String>, private v
     private val main = Handler(Looper.getMainLooper())
 
     private companion object {
-        const val RETRY_MS = 300L
+        const val RETRY_MS = 500L
+        const val MAX_FAILURES = 10
     }
 }
