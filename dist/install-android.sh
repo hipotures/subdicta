@@ -6,14 +6,16 @@
 #   --no-rust   skip the Rust build (reuse the last .so)
 #   --run       open the app after installing
 # Usage: dist/install-android.sh [adb-target] [--release] [--grant] [--no-rust] [--run]
-#        (target e.g. 192.168.2.100:5555; default ADB_TARGET from .env, else the first device)
+#        (target e.g. 192.168.2.100:5555; default ADB_PHONE_IP:ADB_PHONE_PORT from .env, else the first device)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [ -f .env ] && { set -a; . ./.env; set +a; }
 PKG=io.github.hipotures.subdicta
 adb_bin="${ADB_BIN:-$(command -v adb || echo "$HOME/Android/Sdk/platform-tools/adb")}"
 adb=("$adb_bin")
-target="${ADB_TARGET:-}"; variant=debug; grant=0; rust=1; run=0
+target=""
+[ -n "${ADB_PHONE_IP:-}" ] && target="$ADB_PHONE_IP:${ADB_PHONE_PORT:-5555}"
+variant=debug; grant=0; rust=1; run=0
 for a in "$@"; do
     case "$a" in
         --release) variant=release ;;
