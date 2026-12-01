@@ -28,12 +28,15 @@ const ASCII: u16 = 2;
 const SHORT: u16 = 3;
 const LONG: u16 = 4;
 const RATIONAL: u16 = 5;
+const UNDEFINED: u16 = 7;
 
 enum Value {
     Ascii(String),
     Short(u16),
     Long(u32),
     Bytes(Vec<u8>),
+    /// Opaque bytes, e.g. ExifVersion "0232" (readers show BYTE as numbers).
+    Undefined(Vec<u8>),
     Rationals(Vec<(u32, u32)>),
 }
 
@@ -48,6 +51,7 @@ impl Value {
             Value::Short(v) => (SHORT, 1, v.to_le_bytes().to_vec()),
             Value::Long(v) => (LONG, 1, v.to_le_bytes().to_vec()),
             Value::Bytes(b) => (BYTE, b.len() as u32, b.clone()),
+            Value::Undefined(b) => (UNDEFINED, b.len() as u32, b.clone()),
             Value::Rationals(r) => {
                 let mut b = Vec::with_capacity(r.len() * 8);
                 for (n, d) in r {
@@ -120,7 +124,7 @@ pub fn tiff(e: &Exif) -> Vec<u8> {
         ifd(
             &mut out,
             vec![
-                (0x9000, Value::Bytes(b"0232".to_vec())),
+                (0x9000, Value::Undefined(b"0232".to_vec())),
                 (0x9003, Value::Ascii(e.date_time.clone())),
                 (0x9004, Value::Ascii(e.date_time.clone())),
                 (0x9010, Value::Ascii(e.offset.clone())),

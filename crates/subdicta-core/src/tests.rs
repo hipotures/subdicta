@@ -306,6 +306,12 @@ fn exif_layout() {
     assert_eq!(tags, [0x010F, 0x0110, 0x0131, 0x0132, 0x8769, 0x8825]);
     let s = String::from_utf8_lossy(&t);
     assert!(s.contains("SM-S918B") && s.contains("2026:12:01 13:15:00"));
+    // ExifVersion is UNDEFINED (7), count 4, "0232" inline.
+    let exif_ifd = u32::from_le_bytes(t[10 + 4 * 12 + 8..10 + 4 * 12 + 12].try_into().unwrap()) as usize;
+    let first = &t[exif_ifd + 2..exif_ifd + 14];
+    assert_eq!(&first[..4], [0x00, 0x90, 7, 0]);
+    assert_eq!(u32::from_le_bytes(first[4..8].try_into().unwrap()), 4);
+    assert_eq!(&first[8..12], b"0232");
 }
 
 /// Writes sample files for checking with outside tools (exiftool, Pillow):
