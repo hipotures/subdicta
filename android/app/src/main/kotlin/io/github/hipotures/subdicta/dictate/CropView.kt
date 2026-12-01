@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -34,6 +33,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import io.github.hipotures.subdicta.CropMode
+import io.github.hipotures.subdicta.ui.Segmented
 import io.github.hipotures.subdicta.ui.SharpButton
 import themechanics.compose.Tm
 import themechanics.compose.TmDimens
@@ -41,42 +42,61 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * Cutting out a part of the screenshot: a frame over the image; drag a
- * corner or an edge to resize it, drag inside to move it. [presets] set the
- * frame in one tap. Rectangles are in the bitmap's pixels.
+ * Cutting out a part of the screenshot. The switch on top chooses what of the
+ * screen is there at all (whole / without the bars / the app window); the
+ * frame over it is the part kept: drag a corner or an edge to resize it,
+ * drag inside to move it. Switching keeps the frame (only fitted into the
+ * new area); a frame covering the whole area is no hand-made crop.
+ * Rectangles are in the bitmap's pixels.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CropView(
     bitmap: Bitmap,
+    areas: Map<CropMode, android.graphics.Rect>,
+    startMode: CropMode,
     start: android.graphics.Rect,
-    presets: List<Pair<String, android.graphics.Rect>>,
-    onDone: (android.graphics.Rect) -> Unit,
+    onDone: (mode: CropMode, manual: android.graphics.Rect?) -> Unit,
     onCancel: () -> Unit,
 ) {
     val c = Tm.colors
     val image = remember(bitmap) { bitmap.asImageBitmap() }
-    val bounds = Rect(0f, 0f, bitmap.width.toFloat(), bitmap.height.toFloat())
-    var frame by remember { mutableStateOf(start.toCompose()) }
+    fun area(m: CropMode) = (areas[m] ?: android.graphics.Rect(0, 0, bitmap.width, bitmap.height)).toCompose()
+    var mode by remember { mutableStateOf(startMode) }
+    var frame by remember { mutableStateOf(start.toCompose().intersect(area(startMode))) }
+    val bounds = area(mode)
 
     Column(
         Modifier.fillMaxSize().background(c.canvas).statusBarsPadding().navigationBarsPadding().padding(TmDimens.space3),
         verticalArrangement = Arrangement.spacedBy(TmDimens.space2),
     ) {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(TmDimens.space2)) {
-            for ((label, r) in presets) SharpButton(label, { frame = r.toCompose() })
-        }
+        Segmented(CropMode.entries, mode, { m ->
+            val old = area(mode)
+            val new = area(m)
+            // No hand-made frame yet: it follows the area; otherwise it is kept, fitted in.
+            frame = if (frame == old) new else frame.intersect(new).takeIf { it.width >= MIN_SIDE && it.height >= MIN_SIDE } ?: new
+            mode = m
+        }, {
+            when (it) {
+                CropMode.NONE -> "Full"
+                CropMode.SYSTEM_BARS -> "No bars"
+                CropMode.APP_WINDOW -> "App only"
+            }
+        })
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
             val boxW = constraints.maxWidth.toFloat()
             val boxH = constraints.maxHeight.toFloat()
-            val scale = minOf(boxW / bitmap.width, boxH / bitmap.height)
-            val origin = Offset((boxW - bitmap.width * scale) / 2, (boxH - bitmap.height * scale) / 2)
+            val scale = minOf(boxW / bounds.width, boxH / bounds.height)
+            val origin = Offset((boxW - bounds.width * scale) / 2, (boxH - bounds.height * scale) / 2)
+            // Screen point → bitmap pixel and back.
+            fun toImage(p: Offset) = bounds.topLeft + (p - origin) / scale
+            fun toScreen(p: Offset) = origin + (p - bounds.topLeft) * scale
             Canvas(
-                Modifier.fillMaxSize().pointerInput(scale) {
+                Modifier.fillMaxSize().pointerInput(bounds, scale) {
                     val reach = 28.dp.toPx() / scale
                     var grab: Grab? = null
                     detectDragGestures(
-                        onDragStart = { p -> grab = Grab.at(frame, (p - origin) / scale, reach) },
+                        onDragStart = { p -> grab = Grab.at(frame, toImage(p), reach) },
                         onDragEnd = { grab = null },
                         onDragCancel = { grab = null },
                     ) { change, drag ->
@@ -88,11 +108,13 @@ fun CropView(
             ) {
                 drawImage(
                     image,
+                    srcOffset = IntOffset(bounds.left.roundToInt(), bounds.top.roundToInt()),
+                    srcSize = IntSize(bounds.width.roundToInt(), bounds.height.roundToInt()),
                     dstOffset = IntOffset(origin.x.roundToInt(), origin.y.roundToInt()),
-                    dstSize = IntSize((bitmap.width * scale).roundToInt(), (bitmap.height * scale).roundToInt()),
+                    dstSize = IntSize((bounds.width * scale).roundToInt(), (bounds.height * scale).roundToInt()),
                 )
-                val img = Rect(origin, Size(bitmap.width * scale, bitmap.height * scale))
-                val f = Rect(origin + frame.topLeft * scale, frame.size * scale)
+                val img = Rect(origin, bounds.size * scale)
+                val f = Rect(toScreen(frame.topLeft), toScreen(frame.bottomRight))
                 val dim = Color.Black.copy(alpha = 0.6f)
                 drawRect(dim, img.topLeft, Size(img.width, f.top - img.top))
                 drawRect(dim, Offset(img.left, f.bottom), Size(img.width, img.bottom - f.bottom))
@@ -110,9 +132,13 @@ fun CropView(
             style = MaterialTheme.typography.bodySmall, color = c.text2,
         )
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(TmDimens.space2)) {
+            SharpButton("Whole area", { frame = bounds })
             Spacer(Modifier.weight(1f))
             SharpButton("Cancel", onCancel)
-            SharpButton("Done", { onDone(frame.toAndroid()) }, primary = true)
+            SharpButton("Done", {
+                val r = frame.toAndroid()
+                onDone(mode, r.takeIf { it != bounds.toAndroid() })
+            }, primary = true)
         }
     }
 }

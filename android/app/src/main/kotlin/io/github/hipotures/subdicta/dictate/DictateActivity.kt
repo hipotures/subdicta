@@ -122,16 +122,12 @@ class DictateActivity : ComponentActivity() {
             BackHandler { cropping = false }
             CropView(
                 cap.full,
+                cap.crops,
+                cap.crop,
                 cap.area(),
-                presets = listOf(
-                    "Full" to cap.crops.getValue(CropMode.NONE),
-                    "No bars" to cap.crops.getValue(CropMode.SYSTEM_BARS),
-                    "App" to cap.crops.getValue(CropMode.APP_WINDOW),
-                ),
-                onDone = { r ->
-                    // A preset chosen as is stays that mode (crop names in the metadata).
-                    val mode = cap.crops.entries.firstOrNull { it.value == r }?.key
-                    if (mode != null) { cap.crop = mode; cap.manual = null } else cap.manual = r
+                onDone = { mode, manual ->
+                    cap.crop = mode
+                    cap.manual = manual
                     if (cap.area() != area) {
                         if (subdicta.prefs.ocr) cap.ocr = Ocr.recognizeTall(cap.cropped(), SCREEN_PART)
                         area = cap.area()
