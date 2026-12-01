@@ -57,7 +57,8 @@ class Dictation(private val context: Context, languages: List<String>, private v
     }
 
     /** Pause / resume; what was said so far stays. */
-    fun toggle() = if (listening) stop("Paused — Resume to go on.") else start()
+    /** Pause keeps what was said, including the sentence in progress; Resume goes on. */
+    fun toggle() = if (listening) stop("Paused — Resume to go on.", flush = true) else start()
 
     fun start() {
         if (!SpeechRecognizer.isRecognitionAvailable(context)) {
@@ -78,10 +79,17 @@ class Dictation(private val context: Context, languages: List<String>, private v
         else SpeechRecognizer.createSpeechRecognizer(context)
 
     /** One utterance; called again after each one while [listening]. */
+    /**
+     * On the phone's own recognizer (Android 13+) one long segmented session:
+     * it hands over each sentence ([RecognitionListener.onSegmentResults])
+     * without ending at pauses, so no stop beeps and no words lost between
+     * restarts. The online service does not support it: one utterance at a time.
+     */
+    private val segmented get() = onDevice && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
+
     private fun listen() {
         committed = text.text
-        recognizer?.startListening(
-            Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE, language)
                 .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
@@ -90,14 +98,37 @@ class Dictation(private val context: Context, languages: List<String>, private v
                 .putExtra(RecognizerIntent.EXTRA_ENABLE_FORMATTING, RecognizerIntent.FORMATTING_OPTIMIZE_QUALITY)
                 // Hints only; many recognizers ignore them, hence the restarts.
                 .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 4_000L)
-                .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 3_000L),
-        )
+                .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 3_000L)
+        if (segmented) {
+            intent.putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION, RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS)
+                .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, SESSION_MS)
+        }
+        recognizer?.startListening(intent)
     }
 
-    fun stop(message: String) {
+    /**
+     * Stops listening. With [flush] the sentence being spoken is still
+     * recognised and appended (Pause); without it, it is dropped (typing by
+     * hand, which must not be overwritten).
+     */
+    fun stop(message: String, flush: Boolean = false) {
         listening = false
-        recognizer?.cancel()
+        flushing = flush
+        if (flush) recognizer?.stopListening() else recognizer?.cancel()
         status = message
+    }
+
+    /** After Pause: the last sentence may still arrive and is kept. */
+    private var flushing = false
+
+    private fun accepting() = listening || flushing
+
+    /** A finished sentence (segment or utterance): appended for good. */
+    private fun commit(heard: String) {
+        show(join(committed, heard))
+        committed = text.text
+        usedLanguage = language
+        failures = 0
     }
 
     fun destroy() {
@@ -127,17 +158,25 @@ class Dictation(private val context: Context, languages: List<String>, private v
         }
 
         override fun onResults(results: Bundle?) {
-            if (!listening) return
-            best(results)?.let {
-                show(join(committed, it))
-                usedLanguage = language
-                failures = 0
-            }
-            again()
+            if (!accepting()) return
+            best(results)?.let(::commit)
+            flushing = false
+            if (listening) again()
+        }
+
+        override fun onSegmentResults(segmentResults: Bundle) {
+            if (accepting()) best(segmentResults)?.let(::commit)
+        }
+
+        override fun onEndOfSegmentedSession() {
+            flushing = false
+            // Ended by the recognizer (session length, or it gave up): go on.
+            if (listening) again(fresh = true)
         }
 
         override fun onError(error: Int) {
             Log.i(TAG, "speech recognizer error $error (listening=$listening, failures=$failures)")
+            flushing = false
             if (!listening) return
             when (error) {
                 // A pause with nothing said: keep listening, as long as it takes.
@@ -187,6 +226,8 @@ class Dictation(private val context: Context, languages: List<String>, private v
 
     private companion object {
         const val RETRY_MS = 500L
+        /** A segmented session lasts at least this long (then a new one starts). */
+        const val SESSION_MS = 30 * 60_000L
         const val MAX_FAILURES = 10
     }
 }
