@@ -8,8 +8,9 @@ Subdicta captures the screen. A sheet opens with a preview and live dictation. Y
 the app it came from, the time, the place and the text on the screen. There are no sidecar files
 and no database, so any photo tool, backup app or `exiftool` sees all of it.
 
-Subdicta is a private, sideloaded app (installed over ADB), built for one phone (Samsung, Android 17)
-and used every day.
+Subdicta runs on Android 11 and newer. It is not in Google Play: build the APK and install it
+yourself (see [Build and install](#build-and-install)). It is developed and tested on a Samsung Galaxy S23 Ultra
+with Android 17.
 
 ## Features
 
@@ -17,6 +18,8 @@ and used every day.
 - **Three ways to trigger it**, each switchable in the settings, and they can all be on at once:
   the accessibility button in the navigation bar, Samsung's side key + volume up, and a
   *Screenshot* tile in Quick Settings (the shade closes first, so it is not in the picture).
+  On phones other than Samsung the side key switch does nothing; Android's own accessibility
+  shortcut there (usually holding both volume keys) can be set to Subdicta in the system settings.
 - **Survives updates.** Android clears accessibility shortcuts when an app is updated. Subdicta
   puts the chosen ones back by itself (it needs `WRITE_SECURE_SETTINGS`, which the install script grants).
 - Power + volume down still makes an ordinary system screenshot. Android handles it before any
@@ -140,8 +143,19 @@ Kotlin 2.4, Jetpack Compose, minSdk 30, targetSdk 36. Gradle builds the Rust par
 
 ## Build and install
 
+The simplest way, with any Android 11+ phone:
+
 ```bash
 git submodule update --init
+(cd android && ./gradlew :app:assembleDebug)
+adb install -r android/app/build/outputs/apk/debug/app-debug.apk
+```
+
+Or copy `app-debug.apk` to the phone and open it (allow installing from that app when asked).
+
+For development, with tests and the phone's address in `.env`:
+
+```bash
 cargo test                                        # Rust tests
 (cd android && ./gradlew :app:testDebugUnitTest)  # Kotlin → JNA → Rust on the host, stitching tests
 dist/install-android.sh --grant --run             # adb target: ADB_PHONE_IP:ADB_PHONE_PORT from .env

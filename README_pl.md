@@ -8,8 +8,9 @@ stukasz *Save* i dostajesz **jeden plik** w `DCIM/Screenshots/`, a w nim wszystk
 aplikację, z której pochodzi zrzut, czas, miejsce i tekst z ekranu. Nie ma plików obok ani bazy
 danych, więc każdy program do zdjęć, backup czy `exiftool` widzi to wszystko.
 
-Subdicta to prywatna aplikacja instalowana przez ADB, zrobiona pod jeden telefon (Samsung, Android 17)
-i używana na co dzień.
+Subdicta działa na Androidzie 11 i nowszym. Nie ma jej w Google Play: APK buduje się i instaluje
+samemu (zobacz [Budowanie i instalacja](#budowanie-i-instalacja)). Jest rozwijana i testowana na Samsungu Galaxy S23 Ultra
+z Androidem 17.
 
 ## Funkcje
 
@@ -17,6 +18,8 @@ i używana na co dzień.
 - **Trzy sposoby**, każdy włączany osobno w ustawieniach; mogą działać wszystkie naraz:
   przycisk dostępności na pasku nawigacji, boczny klawisz Samsunga + głośniej oraz kafelek
   *Screenshot* w szybkich ustawieniach (panel najpierw się zamyka, więc nie ma go na zrzucie).
+  Na telefonach innych niż Samsung przełącznik bocznego klawisza nic nie robi; tam skrót dostępności
+  Androida (zwykle przytrzymanie obu klawiszy głośności) ustawia się na Subdictę w ustawieniach systemu.
 - **Przetrwa aktualizację.** Android przy aktualizacji aplikacji kasuje jej skróty dostępności.
   Subdicta sama przywraca te, które wybrałeś (potrzebuje do tego `WRITE_SECURE_SETTINGS`, które
   nadaje skrypt instalacyjny).
@@ -141,8 +144,19 @@ Kotlin 2.4, Jetpack Compose, minSdk 30, targetSdk 36. Gradle buduje część w R
 
 ## Budowanie i instalacja
 
+Najprościej, na dowolnym telefonie z Androidem 11+:
+
 ```bash
 git submodule update --init
+(cd android && ./gradlew :app:assembleDebug)
+adb install -r android/app/build/outputs/apk/debug/app-debug.apk
+```
+
+Albo skopiuj `app-debug.apk` na telefon i go otwórz (gdy telefon zapyta, zezwól na instalowanie z tej aplikacji).
+
+Do rozwijania, z testami i adresem telefonu w `.env`:
+
+```bash
 cargo test                                        # testy w Rust
 (cd android && ./gradlew :app:testDebugUnitTest)  # Kotlin → JNA → Rust na komputerze, testy sklejania
 dist/install-android.sh --grant --run             # cel adb: ADB_PHONE_IP:ADB_PHONE_PORT z .env
