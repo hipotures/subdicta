@@ -180,7 +180,7 @@ private fun RecentList(tick: Int) {
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(12.dp)) {
                 Text(File(path).name, style = MaterialTheme.typography.labelMedium)
-                Text(description)
+                Text(description, style = MaterialTheme.typography.bodySmall)
             }
         }
     }
